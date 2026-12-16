@@ -89,14 +89,26 @@
           (lambda (p) (fprintf p "(define (f~a x) (+ x ~a))\n" k k))
           'replace)
         (loop (+ k 1))))
-    (rpc-dispatch st '(init) "test")
-    (when (> files 0)
-      (rpc-dispatch st (list 'import-code src) "test")
-      (rpc-dispatch st '(tag "t0") "test")
-      (let ((id (some-code-id st)))
-        (when id (rpc-dispatch st (list 'set id "src" "(define (f0 x) (- x 1))\n") "test"))))
-    (rpc-dispatch st '(tag "t1") "test")
+    ;; EVERY SETUP ANSWER IS KEPT, and GR-0 asserts each is ok (codex round
+    ;; (f)): a failed import would leave a smaller store than the name says
+    (let ((answers '()))
+      (define (step! request) (let ((a (rpc-dispatch st request "test"))) (set! answers (cons (cons request a) answers)) a))
+      (step! '(init))
+      (when (> files 0)
+        (step! (list 'import-code src))
+        (step! '(tag "t0"))
+        (let ((id (some-code-id st)))
+          (if id
+              (step! (list 'set id "src" "(define (f0 x) (- x 1))\n"))
+              (set! answers (cons (cons 'set '(no-code-block)) answers)))))
+      (step! '(tag "t1"))
+      (hashtable-set! setup-answers st (reverse answers)))
     st))
+(define setup-answers (make-hashtable string-hash string=?))
+;; -> the setup steps of ST whose answer is not ok, each (request answer)
+(define (failed-setup st)
+  (filter (lambda (e) (not (and (pair? (cdr e)) (eq? 'ok (car (cdr e))))))
+          (hashtable-ref setup-answers st '())))
 ;; -> the id of the first code block the outline lists, or #f
 (define (some-code-id st)
   (let ((o (rpc-dispatch st '(outline) "test")))
@@ -104,11 +116,13 @@
          (let ((row (find (lambda (r) (and (pair? r) (eq? 'row (car r)) (pair? (cddr r)) (eq? 'code (caddr r))))
                           (let ((rows (assq 'rows (cdr o)))) (if rows (cdr rows) '())))))
            (and row (cadr row))))))
+;; -> the blocks a search scans (its `scanned` clause), or the answer when it
+;; has none: check's answer carries no block count
 (define (block-count st)
-  (let ((o (rpc-dispatch st '(check) "test")))
-    (if (and (pair? o) (eq? 'ok (car o)))
-        (let ((b (assq 'blocks (cdr o)))) (and b (cadr b)))
-        o)))
+  (let* ((o (rpc-dispatch st '(search "growth-no-such-word") "test"))
+         (sc (and (pair? o) (eq? 'ok (car o)) (list? o) (assq 'scanned (filter pair? (cdr o)))))
+         (b (and sc (assq 'blocks (cdr sc)))))
+    (if b (cadr b) o)))
 
 (define empty (store! "empty" 0))
 (define small (store! "small" files-n))
@@ -117,8 +131,18 @@
 (want "GR-0 the larger store has twice the files of the smaller, and every import answered"
       (list (length (directory-list (string-append root "/small-src"))) (length (directory-list (string-append root "/large-src"))))
       (list files-n (* 2 files-n)))
+;; THE STORES THEMSELVES (codex round (f)): every setup answer ok, and the
+;; imported blocks of the larger store twice the smaller's, the empty store's
+;; blocks taken off both
+(want "GR-0 every setup step answered ok, and the larger store holds twice the smaller's imported blocks"
+      (let ((e (block-count empty)) (sm (block-count small)) (lg (block-count large)))
+        (list (failed-setup empty) (failed-setup small) (failed-setup large)
+              (and (integer? e) (integer? sm) (integer? lg) (> sm e) (= (- lg e) (* 2 (- sm e))))))
+      (list '() '() '() #t))
 
 ;; ---- the verbs, timed by user CPU ------------------------------------------
+;; (each verb's answer is checked once on every store, outside the timed
+;; runs, after the list below: GR-0b)
 (define (out-dir) (string-append root "/out-" (number->string (random 1000000000))))
 (define verbs
   (list (cons 'check (lambda (st) (rpc-dispatch st '(check) "test")))
@@ -131,6 +155,41 @@
         (cons 'read (let ((ids (map (lambda (st) (cons st (or (some-code-id st) "no-such-block")))
                                     (list empty small large))))
                       (lambda (st) (rpc-dispatch st (list 'read (cdr (assoc st ids))) "test"))))))
+;; GR-0b, EACH TIMED VERB ANSWERS OK ON EVERY STORE, checked once outside the
+;; timing (codex rounds (f) and (h)); and log answers one entry per applied
+;; record, the records counted from check's writers, not from log itself.
+;; check's success is headed `check` with (verdict ok). THE EMPTY STORE HAS NO
+;; TAG t0 AND NO CODE BLOCK: its arm is the overhead taken off, and there
+;; changed-files and read refuse by name, which the row names.
+(define (answer-ok? verb a)
+  (if (eq? verb 'check)
+      (and (pair? a) (eq? 'check (car a)) (list? a) (member '(verdict ok) (cdr a)) #t)
+      (and (pair? a) (eq? 'ok (car a)))))
+(define (applied-records st)
+  (let* ((c (rpc-dispatch st '(check) "test")) (ws (and (pair? c) (assq 'writers (cdr c)))))
+    (if ws
+        (apply + (map (lambda (w) (let ((e (assq 'end (cdr w)))) (if e (cadr e) 0))) (cadr ws)))
+        (list 'no-writers c))))
+(define (answer-entries a)
+  (let ((items (and (pair? a) (list? a) (or (assq 'items (filter pair? (cdr a))) (assq 'entries (filter pair? (cdr a)))))))
+    (if items (length (cdr items)) (list 'no-items (if (pair? a) (car a) a)))))
+(want "GR-0b every timed verb answers ok on the small and large stores and on the empty one but for its two named refusals, checked outside the timing"
+      (filter (lambda (x) x)
+              (apply append
+                (map (lambda (v)
+                       (map (lambda (st)
+                              (let ((a ((cdr v) st)))
+                                (and (not (answer-ok? (car v) a))
+                                     (list (car v) (if (eq? st empty) 'empty st)
+                                           (if (and (pair? a) (pair? (cdr a))) (list (car a) (cadr a)) a)))))
+                            (list empty small large)))
+                     verbs)))
+      '((changed-files empty (error unknown-tag)) (read empty (error unknown-id))))
+(let ((counts (map (lambda (st) (list (answer-entries (rpc-dispatch st '(log) "test")) (applied-records st))) (list small large))))
+  (printf "GR-0b log entries against applied records, small and large: ~s\n" counts)
+  (want "GR-0b log answers one entry per applied record on the small and large stores"
+        (map (lambda (c) (equal? (car c) (cadr c))) counts)
+        '(#t #t)))
 (define (cpu-of thunk)
   (collect)
   (let ((t0 (cpu-time))) (thunk) (- (cpu-time) t0)))
