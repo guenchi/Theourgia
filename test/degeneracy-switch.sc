@@ -97,6 +97,9 @@
 (define (names-in-forms forms)
   (define (walk x qq out)
     (cond
+      ;; A VECTOR TEMPLATE UNDER A QUASIQUOTE holds unquotes that run (codex
+      ;; tc-sb1117-d); a vector at depth 0 is data
+      ((vector? x) (if (> qq 0) (walk-elements (vector->list x) qq out) out))
       ((not (pair? x)) out)
       ((and (list? x) (= (length x) 2) (eq? (car x) 'quote))
        (if (= qq 0) out (walk (cadr x) qq out)))
@@ -119,8 +122,9 @@
         '(UNREADABLE)
         (names-in-forms forms))))
 ;; THE WALK ON FORMS GIVEN HERE, read by the reader: quoted data, an active
-;; unquote, nested quasiquotes, and a quote reached through an unquote
-(want "DS-1 CONTROL the census walk: quoted data no use; an unquote's form, at any nesting, a use; a quote under an unquote no use"
+;; unquote, nested quasiquotes, a quote reached through an unquote, and vector
+;; templates (active, at depth 0, under two quasiquotes)
+(want "DS-1 CONTROL the census walk: quoted data no use; an unquote's form, at any nesting, a use; a quote under an unquote no use; a vector template's unquote a use"
       (map (lambda (text) (names-in-forms (list (read (open-string-input-port text)))))
            (list "'(degeneracy-check a (void))"
                  "`(x ,(degeneracy-check b (void)))"
@@ -128,8 +132,11 @@
                  "`(x `(y ,(degeneracy-check d (void))))"
                  "`(x ,'(degeneracy-check e (void)))"
                  "`(x ',(degeneracy-check f (void)))"
-                 "(begin (degeneracy-check g (void)) (list 'quote (degeneracy-value h)))"))
-      '(() (b) (c) () () (f) (g h)))
+                 "(begin (degeneracy-check g (void)) (list 'quote (degeneracy-value h)))"
+                 "`#(x ,(degeneracy-check i (void)))"
+                 "(list #((degeneracy-check j (void))))"
+                 "`(x `#(,(degeneracy-check k (void))))"))
+      '(() (b) (c) () () (f) (g h) (i) () ()))
 ;; the tree's library files: every .sc at its root but this switch's own
 (define product-files
   (filter (lambda (f) (and (> (string-length f) 3)
