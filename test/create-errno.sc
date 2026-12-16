@@ -18,8 +18,10 @@
 ;;   CE-0  the map itself: a filename condition carrying strerror(EROFS)'s text
 ;;         answers EROFS; one carrying a text no errno has answers #f
 ;;   CE-1  a create under a regular file: ENOTDIR (the same on every platform)
-;;   CE-2  a create at the root: EROFS where the root is read-only (macOS);
-;;         elsewhere EACCES for a user and created for root
+;;   CE-2  a create at the root: EROFS where the root is mounted read-only
+;;         (macOS's sealed volume; read from `mount`), uid 0 included;
+;;         elsewhere EACCES for a user and created for root; SKIPPED, with its
+;;         reason, when the root's mount cannot be read
 ;;   CE-3  CONTROL: a create in a directory made unwritable: EACCES, mapped by
 ;;         Chez's protection class before the text was ever read; SKIPPED, with
 ;;         its reason printed, when run as root (uid 0 writes there)
@@ -87,10 +89,30 @@
 (define macos? (zero? (system "test \"$(uname -s)\" = Darwin")))
 ;; uid 0 writes a directory whose mode is 555 and the root alike
 (define root-user? (zero? (system "test \"$(id -u)\" = 0")))
-(printf "CE-2 a create at the root reads ~s (~a)\n" root-reading (if macos? "macOS, a read-only system volume" "not macOS"))
-(want "CE-2 a create at the root: EROFS on macOS's read-only root; elsewhere EACCES for a user, created when run as root"
-      root-reading
-      (cond (macos? 'EROFS) (root-user? 'created) (else 'EACCES)))
+;; THE ROOT'S MOUNT, READ APART FROM THE PRODUCT (codex tc-sb1117-c): a
+;; read-only root refuses everyone with EROFS, uid 0 included, whatever the
+;; platform. `mount` names the root's line " on / "; its options say
+;; read-only (macOS) or ro (Linux). Unreadable: the row is skipped, said so.
+(define root-mount
+  (let ((f (string-append root "/mount.txt")))
+    (system (string-append "mount 2>/dev/null | grep ' on / ' > '" f "'"))
+    (let ((t (call-with-input-file f get-string-all)))
+      (if (or (eof-object? t) (= (string-length t) 0)) #f t))))
+(define root-read-only?
+  (and root-mount
+       (zero? (system (string-append "printf '%s' '" root-mount "' | grep -Eq 'read-only|[(, ]ro[,)]'")))))
+;; THE ARM THIS MACHINE TOOK is printed with the mount line it read: each arm
+;; is known to have run only where a run printed it
+(printf "CE-2 a create at the root reads ~s (~a); the arm: ~a; the root's mount: ~s\n" root-reading
+        (if macos? "macOS" "not macOS")
+        (cond ((not root-mount) "none (mount unreadable)") (root-read-only? "read-only root, EROFS")
+              (root-user? "writable root as uid 0, created") (else "writable root as a user, EACCES"))
+        root-mount)
+(if (not root-mount)
+    (printf "SKIP CE-2: the root's mount could not be read (no `mount` line \" on / \"); the expected errno depends on it\n")
+    (want "CE-2 a create at the root: EROFS where the root is mounted read-only, uid 0 included; else created as root, EACCES as a user"
+          root-reading
+          (cond (root-read-only? 'EROFS) (root-user? 'created) (else 'EACCES))))
 
 (if root-user?
     (printf "SKIP CE-3: run as root (uid 0 writes a directory whose mode is 555, so no refusal is made); run as another user to check it\n")
