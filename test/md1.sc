@@ -248,22 +248,25 @@
   (let loop ((i 0) (out '()))
     (cond ((> (+ i 2) (string-length text)) (reverse out))
           ((and (char=? (string-ref text i) #\]) (char=? (string-ref text (+ i 1)) #\())
-           (let* ((reads 0)
-                  (t (link-tail text (+ i 2) (lambda (k) (set! reads (+ reads 1))))))
-             (loop (+ i 1) (cons (list (car t) (- (cadr t) (+ i 2)) reads) out))))
+           (let* ((reads 0) (furthest -1)
+                  (t (link-tail text (+ i 2) (lambda (k) (set! reads (+ reads 1)) (set! furthest (max furthest k))))))
+             (loop (+ i 1) (cons (list (car t) (- (cadr t) (+ i 2)) reads (- furthest (cadr t))) out))))
           (else (loop (+ i 1) out)))))
 (define (repeat k s) (apply string-append (make-list k s)))
-;; -> (starts stops longest-offset total-offset longest-reads total-reads)
+;; -> (starts stops longest-offset total-offset longest-reads total-reads
+;;     furthest-past-stop): the last, the most any start read beyond the index
+;;     it answered (codex tc-sb1117-d), is 0 or less when no scan reads past it
 (define (steps-reading shape k)
   (let ((st (scan-steps (repeat k shape))))
     (list (length st) (length (filter (lambda (x) (eq? (car x) 'stop)) st))
           (apply max (map cadr st)) (apply + (map cadr st))
-          (apply max (map caddr st)) (apply + (map caddr st)))))
+          (apply max (map caddr st)) (apply + (map caddr st))
+          (apply max (map cadddr st)))))
 (define spaced-200 (steps-reading "[a](b(c) " 200))
 (define spaced-400 (steps-reading "[a](b(c) " 400))
 (define deep-200 (steps-reading "[a](b(" 200))
 (define deep-400 (steps-reading "[a](b(" 400))
-(printf "F453 (starts stops longest-offset total-offset longest-reads total-reads): spaced ~s ~s, deep ~s ~s\n"
+(printf "F453 (starts stops longest-offset total-offset longest-reads total-reads furthest-past-stop): spaced ~s ~s, deep ~s ~s\n"
         spaced-200 spaced-400 deep-200 deep-400)
 (define (linear-reads? a b)
   (and (= (list-ref a 4) (list-ref b 4)) (= (- (list-ref b 5) (list-ref a 5)) (* 200 (list-ref b 4)))))
@@ -273,6 +276,9 @@
 (want "F453 N unclosed starts [a](b( in a row: every start stops, its reads bounded by the parenthesis limit, the same longest at 200 and 400, 200 more starts add 200 longest reads"
       (list (= (car deep-400) (cadr deep-400) 400) (linear-reads? deep-200 deep-400))
       '(#t #t))
+(want "F453 no scan reads past the index it answers: the furthest read of every start is at or before its stop, both shapes"
+      (map (lambda (r) (<= (list-ref r 6) 0)) (list spaced-200 spaced-400 deep-200 deep-400))
+      '(#t #t #t #t))
 (want "F453 the offsets the scan answers, apart: the longest the same at 200 and 400, the spaced one within its start"
       (list (= (caddr spaced-200) (caddr spaced-400)) (<= (caddr spaced-400) 8) (= (caddr deep-200) (caddr deep-400)))
       '(#t #t #t))
