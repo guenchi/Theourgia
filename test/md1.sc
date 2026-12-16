@@ -214,6 +214,15 @@
 (want "F453 a bracket followed by prose in parentheses is no link, and a reference inside the prose is kept"
       (erase (md->blocks "[a](f(x) and [[design]] agree)\n"))
       '((para "[a](f(x) and " (ref "[[design]]" "design") " agree)")))
+;; A TITLE WITH NO DESTINATION IS READ AS THE DESTINATION (CommonMark 0.31.2
+;; example 504, and its note that omitting the destination "gives unexpected
+;; results"): a quoted word links to the raw quoted word, and a quoted phrase
+;; with a space is a destination followed by words, so text (example 488's
+;; shape). Codex tc-sb1117-a read the grammar the other way; the spec's
+;; example decides.
+(want "F453 a title with no destination: [a](\"title\") links to the raw \"title\", [a]( \"two words\") is text"
+      (map (lambda (t) (erase (md->blocks t))) '("[a](\"title\")\n" "[a]( \"two words\")\n"))
+      '(((para (link "\"title\"" "a"))) ((para "[a]( \"two words\")"))))
 ;; THE FIVE CORPUS SHAPES (archive F453-READING.md, the blocks in the sb1117
 ;; NOTES), in ASCII: a bracket followed by a parenthesised phrase with spaces
 ;; is text; an inline code span in the phrase is still a code span.
@@ -227,35 +236,45 @@
 (want "F453 a destination after leading whitespace is a link, its href the raw text"
       (erase (md->blocks "[a](   u)\n"))
       '((para (link "   u" "a"))))
-;; N MALFORMED STARTS IN A ROW, COUNTED: the steps of each start's scan are
-;; where link-tail stopped less where it began. A scan that reads to the
-;; paragraph's end makes the longest grow with N; the grammar's stops (the
-;; space after the destination, the parenthesis limit) keep it fixed, and
-;; 200 more starts then add exactly 200 longest scans to the total.
+;; N MALFORMED STARTS IN A ROW, COUNTED BY THE SCAN'S READS: link-tail is
+;; handed a procedure it calls with the index of every character it reads,
+;; and each start's reads are counted (codex tc-sb1117-a: the offsets it
+;; answers do not show work done past them). A scan that reads to the
+;; paragraph's end, or reads a suffix again, makes the longest grow with N;
+;; the grammar's stops (the space after the destination, the parenthesis
+;; limit) keep it fixed, and 200 more starts then add exactly 200 longest
+;; scans. The offsets it answers are asserted beside, apart.
 (define (scan-steps text)
   (let loop ((i 0) (out '()))
     (cond ((> (+ i 2) (string-length text)) (reverse out))
           ((and (char=? (string-ref text i) #\]) (char=? (string-ref text (+ i 1)) #\())
-           (let ((t (link-tail text (+ i 2))))
-             (loop (+ i 1) (cons (list (car t) (- (cadr t) (+ i 2))) out))))
+           (let* ((reads 0)
+                  (t (link-tail text (+ i 2) (lambda (k) (set! reads (+ reads 1))))))
+             (loop (+ i 1) (cons (list (car t) (- (cadr t) (+ i 2)) reads) out))))
           (else (loop (+ i 1) out)))))
 (define (repeat k s) (apply string-append (make-list k s)))
+;; -> (starts stops longest-offset total-offset longest-reads total-reads)
 (define (steps-reading shape k)
   (let ((st (scan-steps (repeat k shape))))
     (list (length st) (length (filter (lambda (x) (eq? (car x) 'stop)) st))
-          (apply max (map cadr st)) (apply + (map cadr st)))))
+          (apply max (map cadr st)) (apply + (map cadr st))
+          (apply max (map caddr st)) (apply + (map caddr st)))))
 (define spaced-200 (steps-reading "[a](b(c) " 200))
 (define spaced-400 (steps-reading "[a](b(c) " 400))
 (define deep-200 (steps-reading "[a](b(" 200))
 (define deep-400 (steps-reading "[a](b(" 400))
-(printf "F453 steps (starts stops longest total): spaced ~s ~s, deep ~s ~s\n" spaced-200 spaced-400 deep-200 deep-400)
-(want "F453 N malformed starts [a](b(c) in a row: every start stops, the longest scan the same at 200 and 400, 200 more starts add 200 longest scans"
-      (list (= (car spaced-400) (cadr spaced-400) 400) (= (caddr spaced-200) (caddr spaced-400))
-            (= (- (cadddr spaced-400) (cadddr spaced-200)) (* 200 (caddr spaced-400))) (<= (caddr spaced-400) 8))
-      '(#t #t #t #t))
-(want "F453 N unclosed starts [a](b( in a row: every start stops, the longest scan bounded by the parenthesis limit, the same at 200 and 400, 200 more starts add 200 longest scans"
-      (list (= (car deep-400) (cadr deep-400) 400) (= (caddr deep-200) (caddr deep-400))
-            (= (- (cadddr deep-400) (cadddr deep-200)) (* 200 (caddr deep-400))))
+(printf "F453 (starts stops longest-offset total-offset longest-reads total-reads): spaced ~s ~s, deep ~s ~s\n"
+        spaced-200 spaced-400 deep-200 deep-400)
+(define (linear-reads? a b)
+  (and (= (list-ref a 4) (list-ref b 4)) (= (- (list-ref b 5) (list-ref a 5)) (* 200 (list-ref b 4)))))
+(want "F453 N malformed starts [a](b(c) in a row: every start stops, its reads the same longest at 200 and 400, 200 more starts add 200 longest reads"
+      (list (= (car spaced-400) (cadr spaced-400) 400) (linear-reads? spaced-200 spaced-400) (<= (list-ref spaced-400 4) 40))
+      '(#t #t #t))
+(want "F453 N unclosed starts [a](b( in a row: every start stops, its reads bounded by the parenthesis limit, the same longest at 200 and 400, 200 more starts add 200 longest reads"
+      (list (= (car deep-400) (cadr deep-400) 400) (linear-reads? deep-200 deep-400))
+      '(#t #t))
+(want "F453 the offsets the scan answers, apart: the longest the same at 200 and 400, the spaced one within its start"
+      (list (= (caddr spaced-200) (caddr spaced-400)) (<= (caddr spaced-400) 8) (= (caddr deep-200) (caddr deep-400)))
       '(#t #t #t))
 (want "F453 the repeated malformed starts read as text, no link"
       (map (lambda (shape) (erase (md->blocks (string-append (repeat 50 shape) "\n"))))
