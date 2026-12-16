@@ -157,6 +157,31 @@
         (say (list 'error 'bad-request '(reason too-large)
                    (list 'option "--idle-grace-ms") (list 'value grace) '(max 5000)))
         (exit 1)))
+    ;; NEVER: AN EMPTY SOCKET PATH IS REFUSED RATHER THAN TRIED. It is
+    ;; not a path, and every layer below treats it as one: the
+    ;; daemon derives its lock file from it, and for a path with no
+    ;; directory in it that lock is created IN THE CURRENT
+    ;; DIRECTORY -- an empty path produced a file called `..lock`
+    ;; in whatever directory the process happened to be in, which
+    ;; is how this was found, in the source tree. The bind then
+    ;; fails and the daemon leaves. Only a --socket given empty is
+    ;; empty, so this is decided from the arguments, with them, before
+    ;; the home check (no-tmp-home NH-2b).
+    (when (equal? (argument-option nodes "--socket") "")
+      (say '(error bad-socket-path (reason empty)))
+      (exit 2))
+    ;; A --socket GIVEN TOO LONG for the private name is refused from the
+    ;; argument too, before the home check (NH-2b); the length check below
+    ;; stays for a default socket, which the run root decides.
+    (let ((given (argument-option nodes "--socket")))
+      (when (and given (not (socket-path-fits-to-serve? given)))
+        (say (serve-path-too-long given))
+        (exit 2)))
+    ;; A --detach WITHOUT A --log is a usage error, judged from the
+    ;; arguments by detach!'s own refusal, which answers before it does
+    ;; anything; so before the home check too (NH-2b).
+    (when (and (argument-option nodes "--detach") (not (argument-option nodes "--log")))
+      (detach! #f))
     ;; NEVER: NO HOME, NO DAEMON. With no machine home or no run root serve
     ;; says the datum and stops, status 2 as its other start refusals: after
     ;; the refusals decided from the arguments alone (above, as README says),
@@ -201,17 +226,6 @@
                    ;; README documented was never the rule that ran.
                    (socket (or (argument-option nodes "--socket")
                                (socket-path store))))
-              ;; NEVER: AN EMPTY SOCKET PATH IS REFUSED RATHER THAN TRIED. It is
-              ;; not a path, and every layer below treats it as one: the
-              ;; daemon derives its lock file from it, and for a path with no
-              ;; directory in it that lock is created IN THE CURRENT
-              ;; DIRECTORY -- an empty path produced a file called `..lock`
-              ;; in whatever directory the process happened to be in, which
-              ;; is how this was found, in the source tree. The bind then
-              ;; fails and the daemon leaves.
-              (when (and socket (string=? socket ""))
-                (say '(error bad-socket-path (reason empty)))
-                (exit 2))
               ;; NEVER: A --socket GIVEN BY HAND IS NOT GIVEN A DIRECTORY. Before
               ;; this rule the daemon made the whole chain and served, so a mistyped
               ;; path became a directory tree nobody asked for. It is refused
@@ -228,7 +242,8 @@
               ;; ROOM FOR THE PRIVATE NAME, before anything is made: the daemon
               ;; binds `<socket>.d/<pid>` behind the public path, and a path with
               ;; no room for the longest such suffix is refused here, as the
-              ;; shell refuses it before a spawn.
+              ;; shell refuses it before a spawn. (A given --socket was judged
+              ;; with the arguments, above; this is the default socket's check.)
               (unless (socket-path-fits-to-serve? socket)
                 (say (serve-path-too-long socket))
                 (exit 2))
@@ -241,11 +256,8 @@
               ;; client's stdout, which must carry one answer, the client's. In the
               ;; foreground it goes to stdout, to whoever ran it. A meta.sexp that
               ;; cannot be asked about is not absence (store-absent?): serve goes
-              ;; on, and the store process reports it as before. A --detach
-              ;; without a --log is a usage error, judged first, by detach!'s
-              ;; own refusal, which answers before it does anything.
-              (when (and (argument-option nodes "--detach") (not (argument-option nodes "--log")))
-                (detach! #f))
+              ;; on, and the store process reports it as before. (A --detach
+              ;; without a --log was judged with the arguments, above.)
               (when (store-absent? store)
                 (let ((port (if (argument-option nodes "--detach") (current-error-port) (current-output-port))))
                   (write (list 'error 'store-not-found (list 'store store) (list 'attempt attempt)) port)

@@ -305,14 +305,16 @@
 ;; THE STATE AT THE START: absent is the normal case since F476, and then any
 ;; entry that appears is the product's; present means another program or an
 ;; old run left one, and a red names whose entry moved.
+;; The messages name the directory by TMP-HOME, the path the observer stats,
+;; not by a literal into /tmp (tmp-paths TP-02).
 (let ((st (tmp-home-state)))
   (if (pair? st)
-      (printf "/tmp/.theourgia at the start: present, ~a entries, owners ~s\n"
+      (printf "~a at the start: present, ~a entries, owners ~s\n" tmp-home
               (length (cdr st)) (let loop ((es (cdr st)) (seen '()))
                                   (if (null? es) seen
                                       (let ((o (owner-of (car (car es)))))
                                         (loop (cdr es) (if (member o seen) seen (cons o seen)))))))
-      (printf "/tmp/.theourgia at the start: absent; any entry that appears is the product's\n")))
+      (printf "~a at the start: absent; any entry that appears is the product's\n" tmp-home)))
 (define-syntax gated
   (syntax-rules ()
     ((_ label got expect)
@@ -426,6 +428,35 @@
                       (string=? head (substring out 0 (string-length head)))))
                (serve-leftovers sock) (serve-pids S)))
        (list 1 #t '(#f #f #f) '()))
+;; AND THE TWO OTHER REFUSALS DECIDED FROM THE ARGUMENTS ALONE (codex
+;; tc-sb1117-b): an empty --socket and a --detach without --log are judged
+;; before the home check too
+(gated "NH-2b serve <dir> --socket \"\" with no HOME: bad-socket-path (empty), status 2, not no-home; no daemon"
+       (let ((r (child root "" "theourgiad.sc" (list "serve" S "--socket" ""))))
+         (list (car r)
+               (let ((out (cadr r)) (head "(error bad-socket-path (reason empty))"))
+                 (and (>= (string-length out) (string-length head))
+                      (string=? head (substring out 0 (string-length head)))))
+               (serve-pids S)))
+       (list 2 #t '()))
+(gated "NH-2b serve <dir> --detach with no --log and no HOME: detach-needs-a-log, status 71, not no-home; no socket, lock or daemon"
+       (let* ((sock (string-append sock-root "/nolog.sock"))
+              (r (child root "" "theourgiad.sc" (list "serve" S "--socket" sock "--detach"))))
+         (list (car r)
+               (let ((out (cadr r)) (head "(error detach-needs-a-log"))
+                 (and (>= (string-length out) (string-length head))
+                      (string=? head (substring out 0 (string-length head)))))
+               (serve-leftovers sock) (serve-pids S)))
+       (list 71 #t '(#f #f #f) '()))
+(gated "NH-2b serve <dir> --socket <too long> with no HOME: socket-path-too-long, status 2, not no-home; no daemon"
+       (let* ((long (string-append sock-root "/" (make-string 200 #\s) ".sock"))
+              (r (child root "" "theourgiad.sc" (list "serve" S "--socket" long))))
+         (list (car r)
+               (let ((out (cadr r)) (head "(error socket-path-too-long"))
+                 (and (>= (string-length out) (string-length head))
+                      (string=? head (substring out 0 (string-length head)))))
+               (serve-pids S)))
+       (list 2 #t '()))
 ;; UNDER --detach the check is still before the detach: the datum on the
 ;; caller's stdout, and no log opened
 (gated "NH-2 serve --detach --log: the datum on stdout, status 2, before it detaches: no log, no socket, no lock"
