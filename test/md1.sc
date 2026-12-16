@@ -177,6 +177,8 @@
     (cons "a reference" '((para "see " (ref "[[foo.md]]" "foo"))))
     (cons "a link" '((para (link "http://x/y" "text"))))
     (cons "a link whose target holds a balanced pair" '((para (link "f(x).md" "text"))))
+    (cons "a link whose angle target holds an open parenthesis" '((para (link "<f(x>" "text"))))
+    (cons "a link with a title holding a parenthesis" '((para (link "u \"t (\"" "text"))))
     (cons "a bullet list" '((list #f 1 (item (para "one")) (item (para "two")))))
     (cons "an ordered list that does not start at one"
           '((list #t 3 (item (para "three")) (item (para "four")))))
@@ -200,6 +202,66 @@
 (want "a link target whose parentheses never balance makes no link: [a](b(c) is text"
       (erase (md->blocks "[a](b(c)\n"))
       '((para "[a](b(c)")))
+;; F453: THE TAIL BY COMMONMARK'S GRAMMAR. An escaped parenthesis, an
+;; angle target and a title each hold a parenthesis that does not count;
+;; the href is the raw text between the parentheses.
+(want "F453 three shapes that are links again: an escaped parenthesis, an angle target holding one, a title holding one"
+      (map (lambda (t) (erase (md->blocks t))) '("[a](x\\(y)\n" "[a](<f(x>)\n" "[a](u \"t (\")\n"))
+      '(((para (link "x\\(y" "a"))) ((para (link "<f(x>" "a"))) ((para (link "u \"t (\"" "a")))))
+(want "F453 the tail ends where the grammar closes it, the prose after it is text (codex's two shapes)"
+      (map (lambda (t) (erase (md->blocks t))) '("[a](<f(x>) tail)\n" "[a](f \"t(\") tail)\n"))
+      '(((para (link "<f(x>" "a") " tail)")) ((para (link "f \"t(\"" "a") " tail)"))))
+(want "F453 a bracket followed by prose in parentheses is no link, and a reference inside the prose is kept"
+      (erase (md->blocks "[a](f(x) and [[design]] agree)\n"))
+      '((para "[a](f(x) and " (ref "[[design]]" "design") " agree)")))
+;; THE FIVE CORPUS SHAPES (archive F453-READING.md, the blocks in the sb1117
+;; NOTES), in ASCII: a bracket followed by a parenthesised phrase with spaces
+;; is text; an inline code span in the phrase is still a code span.
+(want "F453 the five corpus shapes, a bracket followed by a parenthesised phrase with spaces, are text"
+      (map (lambda (t) (erase (md->blocks t)))
+           '("[7d9c55](MCP tester); then\n" "[0c3b63](transcript 11b55bae); new\n" "[a767e7](socket 3914), not\n"
+             "[0, 130 us](`now-ms` whole); p50\n" "[n, m](gc by UTC,\nby hand); x\n"))
+      '(((para "[7d9c55](MCP tester); then")) ((para "[0c3b63](transcript 11b55bae); new"))
+        ((para "[a767e7](socket 3914), not")) ((para "[0, 130 us](" (code "now-ms") " whole); p50"))
+        ((para "[n, m](gc by UTC,\nby hand); x"))))
+(want "F453 a destination after leading whitespace is a link, its href the raw text"
+      (erase (md->blocks "[a](   u)\n"))
+      '((para (link "   u" "a"))))
+;; N MALFORMED STARTS IN A ROW, COUNTED: the steps of each start's scan are
+;; where link-tail stopped less where it began. A scan that reads to the
+;; paragraph's end makes the longest grow with N; the grammar's stops (the
+;; space after the destination, the parenthesis limit) keep it fixed, and
+;; 200 more starts then add exactly 200 longest scans to the total.
+(define (scan-steps text)
+  (let loop ((i 0) (out '()))
+    (cond ((> (+ i 2) (string-length text)) (reverse out))
+          ((and (char=? (string-ref text i) #\]) (char=? (string-ref text (+ i 1)) #\())
+           (let ((t (link-tail text (+ i 2))))
+             (loop (+ i 1) (cons (list (car t) (- (cadr t) (+ i 2))) out))))
+          (else (loop (+ i 1) out)))))
+(define (repeat k s) (apply string-append (make-list k s)))
+(define (steps-reading shape k)
+  (let ((st (scan-steps (repeat k shape))))
+    (list (length st) (length (filter (lambda (x) (eq? (car x) 'stop)) st))
+          (apply max (map cadr st)) (apply + (map cadr st)))))
+(define spaced-200 (steps-reading "[a](b(c) " 200))
+(define spaced-400 (steps-reading "[a](b(c) " 400))
+(define deep-200 (steps-reading "[a](b(" 200))
+(define deep-400 (steps-reading "[a](b(" 400))
+(printf "F453 steps (starts stops longest total): spaced ~s ~s, deep ~s ~s\n" spaced-200 spaced-400 deep-200 deep-400)
+(want "F453 N malformed starts [a](b(c) in a row: every start stops, the longest scan the same at 200 and 400, 200 more starts add 200 longest scans"
+      (list (= (car spaced-400) (cadr spaced-400) 400) (= (caddr spaced-200) (caddr spaced-400))
+            (= (- (cadddr spaced-400) (cadddr spaced-200)) (* 200 (caddr spaced-400))) (<= (caddr spaced-400) 8))
+      '(#t #t #t #t))
+(want "F453 N unclosed starts [a](b( in a row: every start stops, the longest scan bounded by the parenthesis limit, the same at 200 and 400, 200 more starts add 200 longest scans"
+      (list (= (car deep-400) (cadr deep-400) 400) (= (caddr deep-200) (caddr deep-400))
+            (= (- (cadddr deep-400) (cadddr deep-200)) (* 200 (caddr deep-400))))
+      '(#t #t #t))
+(want "F453 the repeated malformed starts read as text, no link"
+      (map (lambda (shape) (erase (md->blocks (string-append (repeat 50 shape) "\n"))))
+           '("[a](b(c) " "[a](b("))
+      (list (list (list 'para (repeat 50 "[a](b(c) ")))
+            (list (list 'para (repeat 50 "[a](b(")))))
 ;; RAW-MD IS VERBATIM, so its two cases are written out rather than erased:
 ;; printed, a raw-md text with no terminator gains the printer's LF, and read
 ;; back it is the slice of the printed bytes, that LF included, with its

@@ -93,8 +93,9 @@
           ((and (pair? (car rows)) (eq? 'block (car (car rows))) (pair? (cdr (car rows))) (string? (cadr (car rows))))
            (loop (cdr rows) (cons (cadr (car rows)) out)))
           (else (loop (cdr rows) out)))))
-;; -> for every key some block names (each field a plain value), the walk's
-;; holders, and the library's answer to the same question
+;; -> for every key some block names (each field a plain value, none #f: the
+;; question refuses #f, PH-2), the walk's holders, and the library's answer to
+;; the same question
 (define (holders-by-both r)
   (let ((keys '()))
     (for-each (lambda (id)
@@ -103,7 +104,7 @@
                        (plain (lambda (k) (let ((p (assq k fs)))
                                             (and p (not (state-field-contested? r id k (cdr p))) (list (cdr p))))))
                        (kind (plain 'kind)) (mode (plain 'mode)) (path (plain 'path)))
-                  (when (and kind mode path)
+                  (when (and kind mode path (car kind) (car mode) (car path))
                     (let ((key (list (car kind) (car mode) (car path))))
                       (unless (member key keys) (set! keys (cons key keys)))))))
               (state-block-ids-all r))
@@ -245,7 +246,7 @@
       (list 0 #t))
 (system (string-append "rm -rf '" ph15-dir "'"))
 
-(printf "== PH-2: #f is refused ==\n")(printf "== PH-2: #f is refused ==\n")
+(printf "== PH-2: #f is refused ==\n")
 (want "PH-2 a #f kind, mode or path refuses by name"
       (map (lambda (args) (caught (apply state-path-claimants r args)))
            '((#f text "x.py") (file #f "x.py") (file text #f)))

@@ -33,7 +33,7 @@
           section-level section-title section-heading-src section-src
           make-section section?
           md->blocks blocks->md md-ref-nodes
-          heading-level heading-line section-kinds)
+          heading-level heading-line section-kinds link-tail)
   (import (rnrs base) (rnrs control) (rnrs lists) (rnrs bytevectors)
           (rnrs unicode) (rnrs records syntactic) (rnrs io ports))
 
@@ -759,29 +759,80 @@
              (if (= run k) i (loop (+ i run)))))
           (else (loop (+ i 1)))))))
 
-  ;; THE TARGET ENDS AT THE PARENTHESIS THAT CLOSES IT, as CommonMark has
-  ;; it: a pair inside it is kept whole ([a](f(x).md) links to f(x).md), and
-  ;; a target whose parentheses never balance makes no link.
-  (define (balanced-close text from)
+  ;; A LINK'S TAIL IS READ BY COMMONMARK'S GRAMMAR (F453): after the "(",
+  ;; optional whitespace, a destination, optionally whitespace and a title,
+  ;; optional whitespace, then ")". The destination is <...> (no line end,
+  ;; no unescaped < or >) or a bare run with no whitespace or control
+  ;; character whose parentheses balance, at most LINK-PAREN-LIMIT deep (the
+  ;; limit CommonMark allows and cmark sets). The title is "...", '...' or
+  ;; (...) (no unescaped parenthesis in the last), and only after
+  ;; whitespace. A backslash before ASCII punctuation escapes it.
+  ;; -> (close <index of the ")">) or (stop <index where the grammar
+  ;; failed>): the scan never reads past the failing point, so N malformed
+  ;; starts in a row cost steps linear in their length (md1's F453 rows).
+  (define link-paren-limit 32)
+  (define (link-tail text from)
     (let ((n (string-length text)))
-      (let loop ((i from) (depth 0))
-        (cond ((>= i n) #f)
-              ((char=? (string-ref text i) #\() (loop (+ i 1) (+ depth 1)))
-              ((char=? (string-ref text i) #\))
-               (if (= depth 0) i (loop (+ i 1) (- depth 1))))
-              (else (loop (+ i 1) depth))))))
+      (define (ws? c) (memv c '(#\space #\tab #\newline #\return)))
+      (define (control? c) (or (char<? c #\space) (char=? c #\delete)))
+      (define (escape-at? k)
+        (and (char=? (string-ref text k) #\\) (< (+ k 1) n)
+             (let ((c (string-ref text (+ k 1))))
+               (and (char<? c #\delete) (not (char-alphabetic? c)) (not (char-numeric? c))
+                    (not (ws? c)) (not (control? c))))))
+      (define (skip-ws i) (if (and (< i n) (ws? (string-ref text i))) (skip-ws (+ i 1)) i))
+      ;; each of these -> (#t . <index after it>) or (#f . <failing index>)
+      (define (angle k)
+        (cond ((>= k n) (cons #f k))
+              ((escape-at? k) (angle (+ k 2)))
+              ((char=? (string-ref text k) #\>) (cons #t (+ k 1)))
+              ((memv (string-ref text k) '(#\< #\newline #\return)) (cons #f k))
+              (else (angle (+ k 1)))))
+      (define (bare k depth)
+        (cond ((>= k n) (cons (= depth 0) k))
+              ((escape-at? k) (bare (+ k 2) depth))
+              ((let ((c (string-ref text k))) (or (ws? c) (control? c))) (cons (= depth 0) k))
+              ((char=? (string-ref text k) #\()
+               (if (= depth link-paren-limit) (cons #f k) (bare (+ k 1) (+ depth 1))))
+              ((char=? (string-ref text k) #\))
+               (if (= depth 0) (cons #t k) (bare (+ k 1) (- depth 1))))
+              (else (bare (+ k 1) depth))))
+      (define (title k closer)
+        (cond ((>= k n) (cons #f k))
+              ((escape-at? k) (title (+ k 2) closer))
+              ((char=? (string-ref text k) closer) (cons #t (+ k 1)))
+              ((and (char=? closer #\)) (char=? (string-ref text k) #\()) (cons #f k))
+              (else (title (+ k 1) closer))))
+      (define (close-at k)
+        (let ((j (skip-ws k)))
+          (if (and (< j n) (char=? (string-ref text j) #\))) (list 'close j) (list 'stop j))))
+      (define (after-destination k)
+        (let ((j (skip-ws k)))
+          (cond ((>= j n) (list 'stop j))
+                ((char=? (string-ref text j) #\)) (list 'close j))
+                ((and (> j k) (memv (string-ref text j) '(#\" #\' #\()))
+                 (let ((t (title (+ j 1) (if (char=? (string-ref text j) #\() #\) (string-ref text j)))))
+                   (if (car t) (close-at (cdr t)) (list 'stop (cdr t)))))
+                (else (list 'stop j)))))
+      (let* ((i (skip-ws from))
+             (d (cond ((>= i n) (cons #f i))
+                      ((char=? (string-ref text i) #\<) (angle (+ i 1)))
+                      (else (bare i 0)))))
+        (if (car d) (after-destination (cdr d)) (list 'stop (cdr d))))))
 
+  ;; THE HREF IS THE RAW TEXT BETWEEN THE PARENTHESES, title and escapes
+  ;; included, so the printer writes it back as it was read.
   (define (link-at text i)
     (let* ((n (string-length text))
            (close (find-close text (+ i 1) "]")))
       (and close
            (< (+ close 1) n)
            (char=? (string-ref text (+ close 1)) #\()
-           (let ((rparen (balanced-close text (+ close 2))))
-             (and rparen
+           (let ((tail (link-tail text (+ close 2))))
+             (and (eq? (car tail) 'close)
                   (list (substring text (+ i 1) close)
-                        (substring text (+ close 2) rparen)
-                        (+ rparen 1)))))))
+                        (substring text (+ close 2) (cadr tail))
+                        (+ (cadr tail) 1)))))))
 
   ;; [[foo.md]] AND [[foo]] ARE THE SAME KEY, and the lexeme each was
   ;; written with is kept beside it. A display form after a bar is part

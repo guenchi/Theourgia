@@ -19,6 +19,8 @@
 ;;         behind names it, one record, and not the commit's own two
 ;;   CB-3  a commit that is its log writer's FIRST record (an adopted copy's
 ;;         successor): no behind clause, its writer read at 0 has not moved
+;;   CB-4  a commit killed after its plan record and completed by the same
+;;         request again: no behind clause, the plan is its own record
 (import (chezscheme))
 (define bad 0)
 (define rows-run 0)

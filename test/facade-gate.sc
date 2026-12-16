@@ -807,13 +807,18 @@
 ;; expressed as the keys of a dispatch table.
 ;;
 ;; Ruled by the main session, 2026-09-20.
+;;
+;; THE SECOND LIST MOVED, IT DID NOT MULTIPLY (sb1117): the kinds a document
+;; writes as sections are md.sc's `section-kinds`, which read --md's heading
+;; rule and the projection both reach; project.sc's `md-kinds` is `doc` and
+;; those, built from it, no longer a literal set of its own.
 (want "KINDS-1 two places in the shipped sources spell out a set of kinds, and these are they"
       (list (apply + (map (lambda (h) (length (cdr h))) kind-hits))
             (list-sort string<?
                        (map (lambda (h) (let ((p (car h)))
                                           (substring p (+ 1 (last-slash p)) (string-length p))))
                             kind-hits)))
-      (list 2 '("project.sc" "reduce.sc")))
+      (list 2 '("md.sc" "reduce.sc")))
 
 ;; NEVER: AND THE ONE HIT IS THE DEFINITION ITSELF, NOT A USE OF IT. Reported
 ;; from the datum, so renaming the table to something else and leaving
@@ -823,12 +828,12 @@
 ;; IT. Reported from the datum, so renaming a table and leaving the old name
 ;; as an alias -- which keeps the count right and every import working -- is
 ;; what this row is here to be red about.
-(want "KINDS-2 TWIN: and the definitions they are inside are known-kinds and md-kinds"
+(want "KINDS-2 TWIN: and the definitions they are inside are known-kinds and section-kinds"
       (if (null? kind-hits)
           'THE-CENSUS-SAW-NOTHING
           (list-sort (lambda (a b) (string<? (symbol->string a) (symbol->string b)))
                      (apply append (map cdr kind-hits))))
-      '(known-kinds md-kinds))
+      '(known-kinds section-kinds))
 
 ;; AND THE ONE THE CENSUS CANNOT SEE IS PINNED BY ITS VALUE INSTEAD. The kinds
 ;; that have names are the KEYS of a dispatch table, so no pattern looking for

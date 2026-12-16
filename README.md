@@ -386,7 +386,14 @@ state the answer was read from by two spellings, each with a leading `ent:`
 removed: the bracket text with its `.md` kept, then the key; so `[[X]]`,
 `[[X.md]]`, `[[X|shown]]` and `[[ent:X]]` all name a live `X`, and a block whose
 id itself ends in `.md` is still reached. A deleted block is never a target. In
-text, `&lt;`, `&gt;`, `&amp;` and `&#13;` read as `<`, `>`, `&` and a CR.
+text, `&lt;`, `&gt;`, `&amp;` and `&#13;` read as `<`, `>`, `&` and a CR. A link
+is `[text](...)` with what is inside the parentheses read by CommonMark's
+grammar: a destination (`<...>`, or a run with no space or control character
+whose parentheses balance, at most 32 deep), then, after a space, an optional
+title in `"..."`, `'...'` or `(...)`. Its href is the raw text between the
+parentheses, title and escapes included. Where the grammar fails there is no
+link: a bracket followed by a parenthesised phrase with spaces, `[x](a
+phrase)`, is text.
 
 **Spans.** Every block node and every reference carries one `(span <start>
 <end>)`: half-open byte offsets into the UTF-8 encoding of the block's `src`,

@@ -116,11 +116,13 @@
          (let ((row (find (lambda (r) (and (pair? r) (eq? 'row (car r)) (pair? (cddr r)) (eq? 'code (caddr r))))
                           (let ((rows (assq 'rows (cdr o)))) (if rows (cdr rows) '())))))
            (and row (cadr row))))))
+;; -> the blocks a search scans (its `scanned` clause), or the answer when it
+;; has none: check's answer carries no block count
 (define (block-count st)
-  (let ((o (rpc-dispatch st '(check) "test")))
-    (if (and (pair? o) (eq? 'ok (car o)))
-        (let ((b (assq 'blocks (cdr o)))) (and b (cadr b)))
-        o)))
+  (let* ((o (rpc-dispatch st '(search "growth-no-such-word") "test"))
+         (sc (and (pair? o) (eq? 'ok (car o)) (list? o) (assq 'scanned (filter pair? (cdr o)))))
+         (b (and sc (assq 'blocks (cdr sc)))))
+    (if b (cadr b) o)))
 
 (define empty (store! "empty" 0))
 (define small (store! "small" files-n))
@@ -155,7 +157,14 @@
                       (lambda (st) (rpc-dispatch st (list 'read (cdr (assoc st ids))) "test"))))))
 ;; GR-0b, EACH TIMED VERB ANSWERS OK ON EVERY STORE, checked once outside the
 ;; timing (codex rounds (f) and (h)); and log answers one entry per applied
-;; record, the records counted from check's writers, not from log itself
+;; record, the records counted from check's writers, not from log itself.
+;; check's success is headed `check` with (verdict ok). THE EMPTY STORE HAS NO
+;; TAG t0 AND NO CODE BLOCK: its arm is the overhead taken off, and there
+;; changed-files and read refuse by name, which the row names.
+(define (answer-ok? verb a)
+  (if (eq? verb 'check)
+      (and (pair? a) (eq? 'check (car a)) (list? a) (member '(verdict ok) (cdr a)) #t)
+      (and (pair? a) (eq? 'ok (car a)))))
 (define (applied-records st)
   (let* ((c (rpc-dispatch st '(check) "test")) (ws (and (pair? c) (assq 'writers (cdr c)))))
     (if ws
@@ -164,14 +173,18 @@
 (define (answer-entries a)
   (let ((items (and (pair? a) (list? a) (or (assq 'items (filter pair? (cdr a))) (assq 'entries (filter pair? (cdr a)))))))
     (if items (length (cdr items)) (list 'no-items (if (pair? a) (car a) a)))))
-(want "GR-0b every timed verb answers ok on the empty, small and large stores, checked outside the timing"
+(want "GR-0b every timed verb answers ok on the small and large stores and on the empty one but for its two named refusals, checked outside the timing"
       (filter (lambda (x) x)
               (apply append
                 (map (lambda (v)
-                       (map (lambda (st) (let ((a ((cdr v) st))) (and (not (and (pair? a) (eq? 'ok (car a)))) (list (car v) st a))))
+                       (map (lambda (st)
+                              (let ((a ((cdr v) st)))
+                                (and (not (answer-ok? (car v) a))
+                                     (list (car v) (if (eq? st empty) 'empty st)
+                                           (if (and (pair? a) (pair? (cdr a))) (list (car a) (cadr a)) a)))))
                             (list empty small large)))
                      verbs)))
-      '())
+      '((changed-files empty (error unknown-tag)) (read empty (error unknown-id))))
 (let ((counts (map (lambda (st) (list (answer-entries (rpc-dispatch st '(log) "test")) (applied-records st))) (list small large))))
   (printf "GR-0b log entries against applied records, small and large: ~s\n" counts)
   (want "GR-0b log answers one entry per applied record on the small and large stores"
