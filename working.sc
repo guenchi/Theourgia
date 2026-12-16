@@ -1757,8 +1757,12 @@
     (guard (e (#t '()))
       (let* ((baseline (fold-left (lambda (acc e) (cut-join acc (list-ref e 6)))
                                   '() entries))
+             ;; A WRITER READ AT 0 HAS NOT MOVED: a log writer whose first record
+             ;; is this commit's (a successor after adopt) stands at 0 before it,
+             ;; and is not named behind (test/commit-behind.sc CB-3).
              (cut (if (and (pair? own) (pair? (car own)))
-                      (map (lambda (p) (let ((b (assoc (car p) (car own)))) (if b (cons (car p) (cdr b)) p))) cut)
+                      (filter (lambda (p) (> (cdr p) 0))
+                              (map (lambda (p) (let ((b (assoc (car p) (car own)))) (if b (cons (car p) (cdr b)) p))) cut))
                       cut))
              (moved (list-sort (lambda (a b) (string<? (car a) (car b)))
                                (filter (lambda (p)

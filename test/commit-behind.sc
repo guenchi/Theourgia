@@ -17,6 +17,8 @@
 ;;   CB-1  a lone writer writes a draft and commits it: no behind clause
 ;;   CB-2  a set landed on another block between the draft and the commit:
 ;;         behind names it, one record, and not the commit's own two
+;;   CB-3  a commit that is its log writer's FIRST record (an adopted copy's
+;;         successor): no behind clause, its writer read at 0 has not moved
 (import (chezscheme))
 (define bad 0)
 (define rows-run 0)
@@ -95,6 +97,17 @@
       (let ((a (run d2 "" "commit" c2 "--writer" "me")))
         (list (car a) (behind-of a)))
       (list 'ok (list (list 'behind (list landed)) (list 'behind-records (list (cons (car landed) 1))))))
+
+(define s3 (store-with-a-block!))
+(define copy3 (string-append (car s3) "-copy"))
+(system (string-append "cp -R '" (car s3) "' '" copy3 "'"))
+(define adopted (run copy3 "" "adopt"))
+(run copy3 "" "write" (cadr s3) "the copy text" "--writer" "me")
+(define first-commit (run copy3 "" "commit" (cadr s3) "--writer" "me"))
+(printf "the copy's adopt: ~s\n  its first commit: ~s\n" adopted first-commit)
+(want "CB-3 a commit that is its log writer's first record (an adopted copy's successor) answers no behind clause"
+      (list (car adopted) (car first-commit) (behind-of first-commit))
+      '(ok ok (#f #f)))
 
 (system (string-append "rm -rf '" root "'"))
 (printf "\n~a failures\nrows: ~a\ncommit-behind complete\n" bad rows-run)
