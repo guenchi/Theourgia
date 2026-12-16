@@ -23,6 +23,10 @@
 ;;         request again: no behind clause, the plan is its own record
 ;;   CB-5  the same, with another block's set landed between the crash and
 ;;         the retry: behind names that one record, not the plan
+;;   CB-6  a commit of two drafts killed after its plan and its first member,
+;;         then the retry: no behind clause, both earlier records are its own
+;;   CB-7  three drafts, killed after the plan and member 0, the retry killed
+;;         after member 1, then a second retry: no behind clause
 (import (chezscheme))
 (define bad 0)
 (define rows-run 0)
@@ -154,6 +158,55 @@
 (want "CB-5 a set landed between the crash and the retry: the retry's behind names that one record, not its own plan"
       (list crashed5 (car retry5) (behind-of retry5))
       (list 2 'ok (list (list 'behind (list landed5)) (list 'behind-records (list (cons (car landed5) 1))))))
+
+;; CB-6, TWO EARLIER RECORDS OF ITS OWN (main's question, 12-16): a commit of
+;; two drafts killed after its plan and its first member (the third append),
+;; then the same request again: the plan and member 0 are both this request's,
+;; written before the retry began; the retry must name neither.
+(define s6 (store-with-a-block!))
+(define d6 (car s6))
+(define a6 (cadr s6))
+(define b6 (car (car (cadr (assq 'state (cdr (run d6 "" "insert" "--under" "root" "--title" "F")))))))
+(run d6 "" "write" a6 "the first draft" "--writer" "me")
+(run d6 "" "write" b6 "the second draft" "--writer" "me")
+(define (version6 id) (list-ref (assq 'projection (cdr (run d6 "" "read" id "--working-info" "--writer" "me"))) 4))
+(define va6 (version6 a6))
+(define vb6 (version6 b6))
+(define w6 (let ((t (caddr s6))) (substring t 0 (let loop ((i 0)) (if (char=? (string-ref t i) #\:) i (loop (+ i 1)))))))
+(define cur6 (string-append w6 ":" (number->string (end-of d6))))
+(define args6 (list "commit" a6 b6 "--req" "req-cb6" "--cursor" cur6
+                    "--working-version" (string-append a6 "=" va6) "--working-version" (string-append b6 "=" vb6)
+                    "--writer" "me"))
+(define crashed6 (car (crash-at 3 root home cli (append args6 (list "--store" d6)))))
+(define retry6 (apply run d6 "" args6))
+(printf "CB-6 the crash stopped at barrier ~s; the retry: ~s\n" crashed6 retry6)
+(want "CB-6 a commit of two drafts killed after its plan and first member, completed by the retry: no behind clause, both are its own"
+      (list crashed6 (car retry6) (behind-of retry6))
+      '(3 ok (#f #f)))
+
+;; CB-7, TWO CRASHES (codex tc-sb1117-d): the first attempt leaves the plan
+;; and member 0, the first retry member 1, and the second retry completes
+;; member 2. Every earlier record is the request's own; none is behind.
+(define s7 (store-with-a-block!))
+(define d7 (car s7))
+(define a7 (cadr s7))
+(define (insert7 title) (car (car (cadr (assq 'state (cdr (run d7 "" "insert" "--under" "root" "--title" title)))))))
+(define b7 (insert7 "G"))
+(define e7 (insert7 "H"))
+(for-each (lambda (id) (run d7 "" "write" id (string-append "draft of " id) "--writer" "me")) (list a7 b7 e7))
+(define (version7 id) (list-ref (assq 'projection (cdr (run d7 "" "read" id "--working-info" "--writer" "me"))) 4))
+(define w7 (let ((t (caddr s7))) (substring t 0 (let loop ((i 0)) (if (char=? (string-ref t i) #\:) i (loop (+ i 1)))))))
+(define cur7 (string-append w7 ":" (number->string (end-of d7))))
+(define args7 (append (list "commit" a7 b7 e7 "--req" "req-cb7" "--cursor" cur7)
+                      (apply append (map (lambda (id) (list "--working-version" (string-append id "=" (version7 id)))) (list a7 b7 e7)))
+                      (list "--writer" "me")))
+(define crashed7a (car (crash-at 3 root home cli (append args7 (list "--store" d7)))))
+(define crashed7b (car (crash-at 2 root home cli (append args7 (list "--store" d7)))))
+(define retry7 (apply run d7 "" args7))
+(printf "CB-7 the crashes stopped at barriers ~s and ~s; the second retry: ~s\n" crashed7a crashed7b retry7)
+(want "CB-7 three drafts, two crashes (after member 0, then after member 1), the second retry: no behind clause"
+      (list crashed7a crashed7b (car retry7) (behind-of retry7))
+      '(3 2 ok (#f #f)))
 
 (system (string-append "rm -rf '" root "'"))
 (printf "\n~a failures\nrows: ~a\ncommit-behind complete\n" bad rows-run)

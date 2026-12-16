@@ -290,10 +290,16 @@
                     ;; to check the frozen text against the version the
                     ;; record named -- §7.5.14 -- and that check cannot
                     ;; be made from the declaration alone.
+                    ;; AND THE EVENTS OF EVERY RECORD OF THIS REQUEST
+                    ;; ALREADY WRITTEN, the plan's and its members': a
+                    ;; commit that completes the plan subtracts exactly
+                    ;; these from what it calls behind (working.sc
+                    ;; behind-clauses; commit-behind CB-4, CB-6).
                     (list (quote complete) present (ev-event plan)
                           (list-ref (ev-payload plan) 4)
                           (and (= 6 (length (ev-payload plan)))
-                               (list-ref (ev-payload plan) 5)))
+                               (list-ref (ev-payload plan) 5))
+                          (map ev-event records))
                     (list (quote complete) present)))))))
         ;; 5. SEEN AND WHOLE -- and "whole" has to be checked, not
         ;; inferred from the absence of a plan. A request with no plan is

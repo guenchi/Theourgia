@@ -4099,11 +4099,12 @@
           ;; drafts -- and it travels no further than the plan record it
           ;; is written into.
           (consumes (and (> (length rest) 4) (list-ref rest 4)))
-          ;; ON-PLAN, when given: called with a persisted plan's event
-          ;; (<writer> . <seq>) when this request COMPLETES that plan, so the
-          ;; caller knows the plan is one of its own records though an
-          ;; earlier attempt wrote it (working.sc's behind; commit-behind
-          ;; CB-4). Handed back lexically, not through a parameter.
+          ;; ON-PLAN, when given: called, when this request COMPLETES a
+          ;; persisted plan, with the events ((<writer> . <seq>) ...) of
+          ;; every record of it an earlier attempt wrote, the plan's and its
+          ;; members' (the complete verdict's last element), so the caller
+          ;; knows they are its own (working.sc's behind; commit-behind CB-4,
+          ;; CB-6). Handed back lexically, not through a parameter.
           (on-plan (and (> (length rest) 5) (list-ref rest 5)))
           (state (reduce-empty))
           (t-start (timing-call request-begin!)))
@@ -4262,7 +4263,8 @@
                             ;; somebody else's edit. The frozen
                             ;; declaration is the only input.
                             ((and verdict (eq? (car verdict) 'complete) (>= (length verdict) 4))
-                             (when on-plan (on-plan (caddr verdict)))
+                             (when on-plan
+                               (on-plan (if (>= (length verdict) 6) (list-ref verdict 5) (list (caddr verdict)))))
                              (complete-plan! s state req verdict))
                             ;; A REQUEST OF ONE SUB-OPERATION HAS NO PLAN,
                             ;; and says so: `single`, no plan event.
@@ -4863,7 +4865,11 @@
       ((replay)
        (barrier-for store (cadr verdict))
        (list 'ok (list 'replay #t) (list 'event (cadr verdict))))
-      ((complete) (cons 'error (cons 'incomplete-request (cdr verdict))))
+      ;; ONLY THE PRESENT INDICES: the one field the bare verdict that
+      ;; reaches here has (a complete verdict carrying its plan is completed,
+      ;; not answered), so a field added to the verdict for the completion
+      ;; does not grow the client's answer.
+      ((complete) (list 'error 'incomplete-request (cadr verdict)))
       ((refused) (cadr verdict))
       ((unknown) (cons 'error (cons 'unknown (cdr verdict))))
       ((req-mismatch) (cons 'error (cons 'req-mismatch (cdr verdict))))

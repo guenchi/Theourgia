@@ -1755,7 +1755,8 @@
   ;; nothing moved.
   ;; OWN, when given, is (<own-before> [<earlier>]): own-before as
   ;; own-writers-before answers it, and EARLIER the events this request wrote
-  ;; before this attempt (a completed plan's record, commit-behind CB-4).
+  ;; before this attempt (a completed plan's records: the plan and the
+  ;; members it finds applied, commit-behind CB-4, CB-6).
   ;; Those are subtracted from their writer's count, record by record; the
   ;; writer is not truncated, so another block's record that landed between
   ;; them and this attempt is still counted (CB-5).
@@ -2246,9 +2247,10 @@
                             ;; the applied cut before this commit's records, for
                             ;; behind-clauses: read in the thunk, inside the lock
                             (before '())
-                            ;; the plan this commit completes, when an earlier
-                            ;; attempt wrote it: (<log writer> . <seq>), else #f
-                            (completed-plan #f)
+                            ;; the events of this request's records an earlier
+                            ;; attempt wrote, when this commit completes its
+                            ;; plan: ((<log writer> . <seq>) ...), else ()
+                            (earlier-own '())
                             ;; ((<provisional id> . <index of its holder's insert>) ...)
                             (holders '())
                             ;; ((<provisional id> <holder's index> <piece count>) ...)
@@ -2276,7 +2278,7 @@
                                                                 (list-ref e 5) (list-ref e 6)))
                                                         entries)
                                                    (map structural-consumes-item structural-entries))))
-                                      (lambda (event) (set! completed-plan event)))))
+                                      (lambda (events) (set! earlier-own events)))))
                        (if (for-all (lambda (a) (and (pair? a) (eq? (car a) 'ok))) answers)
                            (begin
                              ;; NEVER: A REPLAY RETIRES NOTHING. The drafts
@@ -2322,7 +2324,7 @@
                                                  (behind-clauses (reduce-applied-cut live)
                                                                  writer entries
                                                                  (own-writers-before answers before)
-                                                                 (if completed-plan (list completed-plan) '()))
+                                                                 earlier-own)
                                                  '())))
                                  (with-cleanup
                                    (append (list 'ok (cons 'items answers)) behind

@@ -113,7 +113,11 @@
 ;; now allowed to be used for.
 ;; The fifth element is the plan's `consumes` list, or #f when the plan
 ;; carries none -- these hand-built plans are five-element ones.
-(define (completed present entries) (list 'complete present PLAN entries #f))
+;; The sixth is the events of every record of the request already written,
+;; the plan's and its members' (a commit completing the plan subtracts them
+;; from behind): MEMBERS names the members' seqs, in the evidence's order.
+(define (completed present entries . members)
+  (list 'complete present PLAN entries #f (cons PLAN (map (lambda (s) (cons W s)) members))))
 (define three (append two (list (cons 2 '(set "d" "t" "z")))))
 
 ;; A resolution as the design writes it. The operator's record sits in
@@ -308,7 +312,7 @@
       (decide (list (plan-ev two) (ev 14 0 '(set "b" "t" "x"))
                     (res-ev 9 (resolve 1 'not-executed (list W 14 30))))
               2 (list (list W 14 30)))
-      (completed '(0) two))
+      (completed '(0) two 14))
 
 (printf "\n== Q13': two that do not reference each other are not a tie ==\n")
 ;; Choosing either would make the answer depend on which the scan reached
@@ -399,13 +403,13 @@
 (want "TWIN: a stretch that ends below the last present record is clear"
       (decide (list (plan-ev three) (ev 14 0 '(set "b" "t" "x"))) 3
               (list (list W 2 13)))
-      (completed '(0) three))
+      (completed '(0) three 14))
 ;; AND THE EXEMPTION REACHES HERE, per missing index.
 (want "a not-executed for the missing index clears it"
       (decide (list (plan-ev two) (ev 14 0 '(set "b" "t" "x"))
                     (res-ev 9 (resolve 1 'not-executed (list W 14 30))))
               2 (list (list W 14 30)))
-      (completed '(0) two))
+      (completed '(0) two 14))
 (want "TWIN: the same resolution naming a different index does not"
       (decide (list (plan-ev three) (ev 14 0 '(set "b" "t" "x"))
                     (res-ev 9 (resolve 2 'not-executed (list W 14 30))))

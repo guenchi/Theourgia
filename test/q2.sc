@@ -214,7 +214,11 @@
 ;; indices that are present, which is what they were written for.
 ;; The fifth element is the plan's `consumes` list, or #f when the plan
 ;; carries none -- these hand-built plans are five-element ones.
-(define (completed present entries) (list 'complete present PLAN entries #f))
+;; The sixth is the events of every record of the request already written,
+;; the plan's and its members' (a commit completing the plan subtracts them
+;; from behind): MEMBERS names the members' seqs, in the evidence's order.
+(define (completed present entries . members)
+  (list 'complete present PLAN entries #f (cons PLAN (map (lambda (s) (cons "w3kxxxxx" s)) members))))
 (define three (append two (list (cons 2 '(set "d" "t" "z")))))
 
 (printf "== U1: no evidence at all is the only time a range is asked ==\n")
@@ -527,7 +531,17 @@
 ;; order its author never had.
 (want "a prefix is completed from where it stopped"
       (decide (list (plan-ev two) (ev 14 0 '(set "b" "t" "x"))) 2)
-      (completed '(0) two))
+      (completed '(0) two 14))
+;; NO COMPLETE VERDICT WITHOUT ITS PLAN. A member whose plan record is not in
+;; the evidence is undetermined, and rule 1 answers pending before rule 4 is
+;; reached; a member counted present has valid membership, which needs its
+;; plan, so the complete arm always finds the plan and carries it (and the
+;; request's events). The bare (complete <present>), the one shape request-
+;; answer's incomplete-request arm reads, is not produced from the evidence.
+;; This row pins that, on the verdict; it is not an end-to-end row.
+(want "members with no plan record decide to unknown (pending), not to a complete verdict: no complete verdict without its plan"
+      (decide (list (ev 14 0 '(set "b" "t" "x"))) 2)
+      '(unknown (pending ("w3kxxxxx" . 14))))
 (want "a hole is refused, and the present set is named"
       (decide (list (plan-ev three) (ev 14 0 '(set "b" "t" "x")) (ev 16 2 '(set "d" "t" "z"))) 3)
       '(unknown (plan-order (0 2))))
@@ -559,7 +573,7 @@
       (decide (list (plan-ev two) (ev 14 0 '(set "b" "t" "x"))
                     (ev 15 1 '(set "c" "t" "y") 'valid-history #t '(superseded)))
               2)
-      (completed '(0) two))
+      (completed '(0) two 14 15))
 (want "TWIN: the same record without the mark completes the plan"
       (decide (list (plan-ev two) (ev 14 0 '(set "b" "t" "x"))
                     (ev 15 1 '(set "c" "t" "y")))
