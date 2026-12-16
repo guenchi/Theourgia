@@ -2308,8 +2308,7 @@
   ;; THE STORED MODE IS ASKED FIRST: only a datum block's view is read, so a
   ;; scan does not build the view of every block it greps.
   (define (printed-datum-body state live id)
-    (let ((e (and (let* ((b (state-read state id)) (fs (and b (assq (quote fields) b))))
-                    (and fs (equal? (assq (quote mode) (cdr fs)) (quote (mode . datum)))))
+    (let ((e (and (datum-mode-block? state id)
                   (assq (quote body) (viewed-fields state live id)))))
       (and e
            (guard (x ((equal? x (quote (error unsupported-printer-version))) (datum-spelling (cdr e))))

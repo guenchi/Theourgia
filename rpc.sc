@@ -2115,7 +2115,7 @@
                                ;; refused as the one-block read refuses it (md-heading
                                ;; MH-9). A datum block met inside a subtree is the
                                ;; renderer's (block-text), as before.
-                               ((and deep? (equal? (assq 'mode (cdr (assq 'fields b))) '(mode . datum)))
+                               ((and deep? (datum-mode-block? state (car rest)))
                                 (list 'error 'not-markdown (list 'id (car rest)) '(mode datum)))
                                (deep? (append (text ((project-entry 'block-text) state (car rest) #f))
                                               (receipt state ((project-entry 'subtree-ids) state (car rest)))))
