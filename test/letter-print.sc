@@ -17,8 +17,9 @@
 ;; keeps the bytes; only the printed answer changes. In process, as
 ;; review-channel.sc runs the channel, the answers printed by render-wire.
 ;;
-;;   LP-1  the printed review-results gives the code block's src as the text the
-;;         printed read gives
+;;   LP-1  the printed review-results gives the code block's src as the text it
+;;         was written from, a literal: an expectation taken from the printed
+;;         read would share its conversion and stay green with it broken
 ;;   LP-2  the answer as a value still holds the bytes
 ;;   LP-3  CONTROL: a section block's fields print as they are
 (import (chezscheme) (theourgia rpc) (only (theourgia reduce) block-id)
@@ -85,9 +86,9 @@
 (define read-src (cdr (assq 'src (cdr (assq 'fields (cadr (printed (run X "codex" 'read C))))))))
 (printf "read prints the code block's src as ~s\n" read-src)
 
-(want "LP-1 printed, review-results gives the code block's src as the text the printed read gives, with its actor"
+(want "LP-1 printed, review-results gives the code block's src as the text it was written from, with its actor"
       (triple (result-block (printed results) C) 'src)
-      (list 'src read-src "codex"))
+      '(src "(define (f x) x)\n" "codex"))
 (want "LP-2 the answer as a value still holds the src as bytes"
       (let ((t (triple (result-block results C) 'src))) (and t (bytevector? (cadr t))))
       #t)
