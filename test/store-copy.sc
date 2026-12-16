@@ -429,13 +429,16 @@
 ;; +inf.0, a negative count and two limits are each refused when the reader is
 ;; made, as make-load-memory refuses them, and no reader is made.
 (define (refused? thunk) (let ((r (caught (thunk)))) (and (pair? r) (eq? (car r) 'RAISED))))
-(want "SB-14 copy-reading-memory refuses +inf.0, -1 and two limits; it accepts one exact count"
+;; 1.0 IS AN INTEGER in Scheme ((integer? 1.0) is #t): only exactness refuses
+;; it, so a check that dropped exact? would pass the other three shapes
+(want "SB-14 copy-reading-memory refuses +inf.0, -1, 1.0 and two limits; it accepts one exact count"
       (let ((c (memory-copy (make-load-memory 0))))
         (list (refused? (lambda () (copy-reading-memory c +inf.0)))
               (refused? (lambda () (copy-reading-memory c -1)))
+              (refused? (lambda () (copy-reading-memory c 1.0)))
               (refused? (lambda () (copy-reading-memory c 10 20)))
               (refused? (lambda () (copy-reading-memory c 10)))))
-      '(#t #t #t #f))
+      '(#t #t #t #t #f))
 
 ;; ---- SB-9, SB-10: loads on a copy read the disk's bytes, and leave the copy as it was --
 ;; A copy of a memory that read the whole store; then two loads on it (each a
