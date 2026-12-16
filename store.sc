@@ -33,7 +33,7 @@
           store-init! nearest-ids store-snapshot!
           batch-answer
           datum-mode-block? draft-on-datum-refusal
-          store-check store-position store-adopt! store-search search-state field-strings store-search-report search-state-report search-hit-limit store-grep store-refs store-log store-tags parse-cut store-diff store-state-at-cut store-conflicts store-evidence
+          store-check store-position store-adopt! store-search search-state field-strings store-search-report search-state-report search-hit-limit store-grep grep-state-report store-refs store-log store-tags parse-cut store-diff store-state-at-cut store-conflicts store-evidence
           library-locator located-library-name file-header
           derived-tables? search-keyword-hook
           make-write-request write-request? request-actors store-successors store-intervals
@@ -1809,10 +1809,11 @@
   ;; block. Two facts, two places; the counter's own comment already says it
   ;; counts attempts.
   ;;
-  ;; It is derived FROM that counter, per block: the count is read before a
-  ;; block's fields and after them, and the block is unreadable if it moved.
-  ;; That is once per block by construction, whatever route the fields took,
-  ;; and it costs no second decode.
+  ;; It is read from the block's own decode, not from the counter: the read
+  ;; of each stored text field answers whether its bytes decoded
+  ;; (field-texts), and the block is unreadable when one did not. Once per
+  ;; block by construction, no second decode, and another scan running in
+  ;; the process meanwhile does not move it (cli3 N10, N10b).
   ;; `derived` is (<tables read> (<via> ...) <stale>) when the caller gave
   ;; the search an editor's keywords to consult, else #f: the scanned
   ;; fields name derived-keywords only when a table was read.
@@ -2322,8 +2323,12 @@
   ;; block it names among those with a matching line is skipped before the
   ;; caps; it is still scanned.
   (define (store-grep store pattern under all? . hooks)
-    (let* ((state (open-and-reduce store))
-           (rows (state-outline state))
+    (apply grep-state-report (open-and-reduce store) pattern under all? hooks))
+  ;; THE SAME REPORT OVER A STATE THE CALLER ALREADY HOLDS, as
+  ;; search-state-report is search's: a test interleaves two greps' scans
+  ;; over states loaded first (cli3 N10b).
+  (define (grep-state-report state pattern under all? . hooks)
+    (let* ((rows (state-outline state))
            (live (let ((t (make-hashtable string-hash string=?)))
                    (for-each (lambda (r) (hashtable-set! t (caddr r) #t)) rows)
                    t))
