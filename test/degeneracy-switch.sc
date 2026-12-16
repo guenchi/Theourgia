@@ -16,7 +16,9 @@
 ;;
 ;;   DS-1  the names the library knows are exactly the names its uses carry,
 ;;         read from the tree's source: a use cannot carry a name the switch
-;;         does not know, nor the switch keep a name no use has
+;;         does not know, nor the switch keep a name no use has; its
+;;         CONTROL runs the census walk on given forms (quoted data, an
+;;         active unquote, nested quasiquotes)
 ;;   DS-2  each check a whole-suite gate leaves out for its cost has a
 ;;         witness: a fixture whose own child sets THEOURGIA_DEGENERACY=1 and
 ;;         whose named row judges it
@@ -86,22 +88,48 @@
 ;; holding the same text is not a use, and the head may be followed by any
 ;; spacing. A file the reader cannot read answers (UNREADABLE), which the
 ;; census names.
+;; QUOTED DATA IS NOT A USE (codex round (i)), BUT AN UNQUOTE RUNS (codex
+;; tc-sb1117-c): a quasiquote is walked with its depth, an unquote or
+;; unquote-splicing steps the depth down, and a form counts only at depth 0;
+;; quote skips its datum only at depth 0 (inside a quasiquote an unquote under
+;; a quote still runs). Lists are walked element by element, so a list that
+;; merely holds the symbol quote is not read as a quote form.
+(define (names-in-forms forms)
+  (define (walk x qq out)
+    (cond
+      ((not (pair? x)) out)
+      ((and (list? x) (= (length x) 2) (eq? (car x) 'quote))
+       (if (= qq 0) out (walk (cadr x) qq out)))
+      ((and (list? x) (= (length x) 2) (eq? (car x) 'quasiquote))
+       (walk (cadr x) (+ qq 1) out))
+      ((and (list? x) (= (length x) 2) (memq (car x) '(unquote unquote-splicing)))
+       (walk (cadr x) (if (> qq 0) (- qq 1) 0) out))
+      ((and (= qq 0) (list? x) (memq (car x) '(degeneracy-check degeneracy-value)) (pair? (cdr x)))
+       (walk-elements (cddr x) qq (cons (cadr x) out)))
+      (else (walk-elements x qq out))))
+  (define (walk-elements xs qq out)
+    (cond ((pair? xs) (walk-elements (cdr xs) qq (walk (car xs) qq out)))
+          (else (walk xs qq out))))
+  (reverse (walk-elements forms 0 '())))
 (define (names-used path)
   (let ((forms (guard (e (#t #f))
                  (call-with-input-file path
                    (lambda (p) (let loop ((acc '())) (let ((x (read p))) (if (eof-object? x) (reverse acc) (loop (cons x acc))))))))))
     (if (not forms)
         '(UNREADABLE)
-        (reverse
-          (let walk ((x forms) (out '()))
-            (cond
-              ;; QUOTED DATA IS NOT A USE: a check quoted away no longer runs, so
-              ;; its name must leave the census (codex round (i))
-              ((and (pair? x) (memq (car x) '(quote quasiquote)) (pair? (cdr x))) out)
-              ((and (pair? x) (memq (car x) '(degeneracy-check degeneracy-value)) (pair? (cdr x)))
-               (walk (cddr x) (cons (cadr x) out)))
-              ((pair? x) (walk (cdr x) (walk (car x) out)))
-              (else out)))))))
+        (names-in-forms forms))))
+;; THE WALK ON FORMS GIVEN HERE, read by the reader: quoted data, an active
+;; unquote, nested quasiquotes, and a quote reached through an unquote
+(want "DS-1 CONTROL the census walk: quoted data no use; an unquote's form, at any nesting, a use; a quote under an unquote no use"
+      (map (lambda (text) (names-in-forms (list (read (open-string-input-port text)))))
+           (list "'(degeneracy-check a (void))"
+                 "`(x ,(degeneracy-check b (void)))"
+                 "`(x `(y ,(z ,(degeneracy-check c (void)))))"
+                 "`(x `(y ,(degeneracy-check d (void))))"
+                 "`(x ,'(degeneracy-check e (void)))"
+                 "`(x ',(degeneracy-check f (void)))"
+                 "(begin (degeneracy-check g (void)) (list 'quote (degeneracy-value h)))"))
+      '(() (b) (c) () () (f) (g h)))
 ;; the tree's library files: every .sc at its root but this switch's own
 (define product-files
   (filter (lambda (f) (and (> (string-length f) 3)
