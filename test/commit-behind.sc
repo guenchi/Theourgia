@@ -19,6 +19,8 @@
 ;;         behind names it, one record, and not the commit's own two
 ;;   CB-3  a commit that is its log writer's FIRST record (an adopted copy's
 ;;         successor): no behind clause, its writer read at 0 has not moved
+;;   CB-4  a commit killed after its plan record and completed by the same
+;;         request again: no behind clause, the plan is its own record
 (import (chezscheme))
 (define bad 0)
 (define rows-run 0)
@@ -108,6 +110,27 @@
 (want "CB-3 a commit that is its log writer's first record (an adopted copy's successor) answers no behind clause"
       (list (car adopted) (car first-commit) (behind-of first-commit))
       '(ok ok (#f #f)))
+
+;; CB-4, A COMMIT COMPLETED ON RETRY: a tracked commit killed at its second
+;; append (after its plan record, crash-at.ss), then the same request again.
+;; The plan is this commit's own record, written by the log writer before the
+;; retry began; the retry must not name it behind.
+(include "crash-at.ss")
+(define s4 (store-with-a-block!))
+(define d4 (car s4))
+(define c4 (cadr s4))
+(run d4 "" "write" c4 "the crashed commit text" "--writer" "me")
+(define v4 (list-ref (assq 'projection (cdr (run d4 "" "read" c4 "--working-info" "--writer" "me"))) 4))
+(define w4 (let ((t (caddr s4))) (substring t 0 (let loop ((i 0)) (if (char=? (string-ref t i) #\:) i (loop (+ i 1)))))))
+(define cur4 (string-append w4 ":" (number->string (end-of d4))))
+(define crashed4
+  (car (crash-at 2 root home cli
+                 (list "commit" c4 "--req" "req-cb4" "--cursor" cur4 "--working-version" v4 "--writer" "me" "--store" d4))))
+(define retry4 (run d4 "" "commit" c4 "--req" "req-cb4" "--cursor" cur4 "--working-version" v4 "--writer" "me"))
+(printf "CB-4 the crash stopped at barrier ~s; the retry: ~s\n" crashed4 retry4)
+(want "CB-4 a commit killed after its plan record and completed by the retry answers no behind clause: the plan is its own"
+      (list crashed4 (car retry4) (behind-of retry4))
+      '(2 ok (#f #f)))
 
 (system (string-append "rm -rf '" root "'"))
 (printf "\n~a failures\nrows: ~a\ncommit-behind complete\n" bad rows-run)

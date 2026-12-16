@@ -4076,6 +4076,12 @@
           ;; drafts -- and it travels no further than the plan record it
           ;; is written into.
           (consumes (and (> (length rest) 4) (list-ref rest 4)))
+          ;; ON-PLAN, when given: called with a persisted plan's event
+          ;; (<writer> . <seq>) when this request COMPLETES that plan, so the
+          ;; caller knows the plan is one of its own records though an
+          ;; earlier attempt wrote it (working.sc's behind; commit-behind
+          ;; CB-4). Handed back lexically, not through a parameter.
+          (on-plan (and (> (length rest) 5) (list-ref rest 5)))
           (state (reduce-empty))
           (t-start (timing-call request-begin!)))
       (let* ((s (timed 'load-replay (provided-begin store (deliver-into state #f))))
@@ -4233,6 +4239,7 @@
                             ;; somebody else's edit. The frozen
                             ;; declaration is the only input.
                             ((and verdict (eq? (car verdict) 'complete) (>= (length verdict) 4))
+                             (when on-plan (on-plan (caddr verdict)))
                              (complete-plan! s state req verdict))
                             ;; A REQUEST OF ONE SUB-OPERATION HAS NO PLAN,
                             ;; and says so: `single`, no plan event.
