@@ -457,11 +457,10 @@
 ;; read the same for a publish that merely takes a second. Run again
 ;; with the product's lock removed and the same publish is NOT blocked:
 ;; that is the reading the row is distinguishing itself from.
-(want "CONTROL: with the product's lock removed, the same publish is not blocked"
-      (let ((r (begin (build!)
-                      (waited-for-the-lock "THEOURGIA_INJECT=on THEOURGIA_NOFLOCK=1 "))))
-        (car r))
-      #f)
+(want "CONTROL: with the product's lock removed, the same publish is not blocked, finishes, and publishes"
+      (begin (build!)
+             (waited-for-the-lock "THEOURGIA_INJECT=on THEOURGIA_NOFLOCK=1 "))
+      (list #f #t '(ok (published 1))))
 ;; TWIN: THE SAME PUBLISH WITH NOBODY HOLDING THE STORE does not wait --
 ;; otherwise the row above would pass for a publish that always blocks
 ;; for a second and then runs.
