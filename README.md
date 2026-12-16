@@ -667,7 +667,10 @@ Matching ignores case. The text searched is a block's `src` together with the
 counts through that sequence. A block whose body is a datum (one imported with
 `--datum`) is read as `export-code --datum` prints it: its body first, line by
 line as the printer breaks it, numbered from 1 in the printed body, then its
-`doc`.
+`doc`. Characters past ASCII are read as themselves: grep finds the text as
+written, where the exported datum file spells it with escapes (`\x...;`), and
+so a body holding them may break a line elsewhere than the exported file does;
+an ASCII body reads the export's lines.
 
 Two limits keep one block from crowding out the rest: at most 20 lines from any
 one block, and at most 200 lines in all. When either applies the answer carries

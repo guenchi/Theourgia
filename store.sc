@@ -2297,16 +2297,23 @@
                         (derived (quote doc))
                         (derived (quote body))))
             (cdr src-read))))
-  ;; -> a datum body as the datum projection prints it, or #f when the body
-  ;; is absent, text or bytes. A printer this Chez is not measured for
+  ;; -> a datum body as the datum projection prints it, or #f when the block
+  ;; is not a datum block or has no body. The body is printed WHATEVER ITS
+  ;; VALUE, a string or a bytevector included, as datum-project prints it
+  ;; (datum-print): a datum block's string body is the literal "...", not text
+  ;; (codex round (g); grep-datum GD-5). A printer this Chez is not measured for
   ;; refuses with (error unsupported-printer-version) (ffi.sc
   ;; source-datum-print); the body is then its one-line spelling, as before.
   ;; ONLY THAT REFUSAL: anything else the printer raises is not caught here.
+  ;; THE STORED MODE IS ASKED FIRST: only a datum block's view is read, so a
+  ;; scan does not build the view of every block it greps.
   (define (printed-datum-body state live id)
-    (let ((e (assq (quote body) (viewed-fields state live id))))
-      (and e (not (string? (cdr e))) (not (bytevector? (cdr e)))
+    (let ((e (and (let* ((b (state-read state id)) (fs (and b (assq (quote fields) b))))
+                    (and fs (equal? (assq (quote mode) (cdr fs)) (quote (mode . datum)))))
+                  (assq (quote body) (viewed-fields state live id)))))
+      (and e
            (guard (x ((equal? x (quote (error unsupported-printer-version))) (datum-spelling (cdr e))))
-             (source-datum-print (cdr e))))))
+             (source-datum-print (cdr e) #t)))))
 
   ;; -> AN ALIST, NOT A TUPLE. The caller reads `items`, `omitted-lines`,
   ;; `unseen-blocks`, `scanned-blocks`, `fields` and `cut` by name. A tuple
