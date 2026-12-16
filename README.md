@@ -4554,6 +4554,11 @@ or `partial` batch by itself — that is for the client holding the request:
 | committed | every item is on disk. |
 | unknown | one of the above cannot be established. |
 
+A tracked batch sent again under its request while it is `planned` or `partial` is
+answered unknown and nothing more is written: `(error unknown)` for `planned`, and for
+`partial` the list of the indices of the items found on disk after it, as in
+`(error unknown (0))` when only the first item ran.
+
 `partial` is the strongest of these and the store will not claim it lightly: every
 missing item must be clear of every stretch of history in doubt, the writer chain
 must read to its end, and nothing anywhere — including records set aside as
