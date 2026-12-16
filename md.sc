@@ -33,7 +33,8 @@
           section-level section-title section-heading-src section-src
           make-section section?
           md->blocks blocks->md md-ref-nodes
-          heading-level heading-line section-kinds link-tail)
+          heading-level heading-line section-kinds link-tail
+          remembered-search inline-parse)
   (import (rnrs base) (rnrs control) (rnrs lists) (rnrs bytevectors)
           (rnrs unicode) (rnrs records syntactic) (rnrs io ports))
 
@@ -629,8 +630,16 @@
   ;; the index in it of this string's first character: a sub-parse of
   ;; strong, em or a link's text is handed the same map and its own base, so
   ;; a reference inside it is spanned in the top src.
-  (define (parse-inline text bytes base)
-    (let ((n (string-length text)))
+  ;;
+  ;; THE NEXT "]]" AND THE NEXT "]" ARE EACH ONE SEARCH OVER THIS TEXT, asked
+  ;; through remembered-search: the `[[` rule asks the first from each `[[`,
+  ;; link-at the second from each `[`, and an opener with no close no longer
+  ;; costs a search to the end of its own. VISIT, when given, is find-close's
+  ;; (inline-parse).
+  (define (parse-inline text bytes base . visit)
+    (let* ((n (string-length text))
+           (next-refs-close (remembered-search (lambda (from) (apply find-close text from "]]" visit))))
+           (next-link-close (remembered-search (lambda (from) (apply find-close text from "]" visit)))))
       (let loop ((i 0) (plain '()) (out '()))
         (define (flush)
           (if (null? plain)
@@ -649,7 +658,7 @@
           ;; a reference: [[...]], its ends the bytes of `[[` and `]]`
           ((and (char=? (string-ref text i) #\[)
                 (< (+ i 1) n) (char=? (string-ref text (+ i 1)) #\[)
-                (find-close text (+ i 2) "]]"))
+                (next-refs-close (+ i 2)))
            => (lambda (close)
                 (let* ((inner (substring text (+ i 2) close))
                        (lexeme (substring text i (+ close 2))))
@@ -673,19 +682,19 @@
           ((and (delim-at? text i 2) (find-delim text (+ i 2) (string-ref text i) 2))
            => (lambda (close)
                 (loop (+ close 2) '()
-                      (cons (cons 'strong (parse-inline (substring text (+ i 2) close) bytes (+ base i 2)))
+                      (cons (cons 'strong (apply parse-inline (substring text (+ i 2) close) bytes (+ base i 2) visit))
                             (flush)))))
           ((and (delim-at? text i 1) (find-delim text (+ i 1) (string-ref text i) 1))
            => (lambda (close)
                 (loop (+ close 1) '()
-                      (cons (cons 'em (parse-inline (substring text (+ i 1) close) bytes (+ base i 1)))
+                      (cons (cons 'em (apply parse-inline (substring text (+ i 1) close) bytes (+ base i 1) visit))
                             (flush)))))
           ;; a link: [text](href)
           ((and (char=? (string-ref text i) #\[)
-                (link-at text i))
+                (link-at text i next-link-close))
            => (lambda (parts)
                 (loop (caddr parts) '()
-                      (cons (cons 'link (cons (cadr parts) (parse-inline (car parts) bytes (+ base i 1))))
+                      (cons (cons 'link (cons (cadr parts) (apply parse-inline (car parts) bytes (+ base i 1) visit)))
                             (flush)))))
           ;; a hard break: two spaces before a newline
           ((and (char=? (string-ref text i) #\newline)
@@ -739,12 +748,49 @@
            i)
           (else (loop (+ i 1)))))))
 
-  (define (find-close text from close)
+  ;; -> the least index at or after FROM where CLOSE occurs in TEXT, else #f.
+  ;; VISIT, when given, is called with the index of every character the
+  ;; comparison at each position reads (inline-parse).
+  (define (find-close text from close . visit)
     (let ((n (string-length text)) (m (string-length close)))
       (let loop ((i from))
         (cond ((> (+ i m) n) #f)
-              ((string=? (substring text i (+ i m)) close) i)
+              ((begin
+                 (when (pair? visit)
+                   (do ((k i (+ k 1))) ((= k (+ i m))) ((car visit) k)))
+                 (string=? (substring text i (+ i m)) close))
+               i)
               (else (loop (+ i 1)))))))
+
+  ;; A FORWARD SEARCH ASKED AGAIN FROM A LATER START. SEARCH is
+  ;; (lambda (from) ...) and must answer the least index at or after FROM
+  ;; that passes a test which does not depend on FROM, else #f; the wrapper
+  ;; cannot check that. For such a search an answer R given for FROM = LO is
+  ;; also the answer for every FROM with LO <= FROM < R, and an answer #f for
+  ;; LO is the answer for every FROM at or after LO. -> a search with the same
+  ;; interface that keeps its last question and answer and gives that answer
+  ;; back for such a FROM without searching; any other FROM, one below LO
+  ;; included, is searched and kept. It is right for questions in any order.
+  (define (remembered-search search)
+    (let ((lo #f) (r #f))
+      (lambda (from)
+        (if (and lo (>= from lo) (or (not r) (< from r)))
+            r
+            (let ((a (search from)))
+              (set! lo from)
+              (set! r a)
+              a)))))
+
+  ;; ONE STRING'S INLINE PARSE, for the rows that count find-close's reads
+  ;; (md-brackets): TEXT parsed as a paragraph's joined lines are, its
+  ;; character map the string's own UTF-8 offsets, and VISIT, when given,
+  ;; called with every index find-close reads. md->blocks never passes it.
+  (define (inline-parse text . visit)
+    (let ((n (string-length text)))
+      (let offsets ((k 0) (b 0) (out '()))
+        (if (= k n)
+            (apply parse-inline text (list->vector (reverse out)) 0 visit)
+            (offsets (+ k 1) (+ b (char-width (string-ref text k))) (cons b out))))))
 
   (define (find-run text from c k)
     (let ((n (string-length text)))
@@ -828,10 +874,11 @@
         (if (car d) (after-destination (cdr d)) (list 'stop (cdr d))))))
 
   ;; THE HREF IS THE RAW TEXT BETWEEN THE PARENTHESES, title and escapes
-  ;; included, so the printer writes it back as it was read.
-  (define (link-at text i)
+  ;; included, so the printer writes it back as it was read. NEXT-CLOSE is
+  ;; parse-inline's search for the next "]" over TEXT.
+  (define (link-at text i next-close)
     (let* ((n (string-length text))
-           (close (find-close text (+ i 1) "]")))
+           (close (next-close (+ i 1))))
       (and close
            (< (+ close 1) n)
            (char=? (string-ref text (+ close 1)) #\()
