@@ -1753,10 +1753,24 @@
   ;;
   ;; -> the clauses (behind ...) and (behind-records ...), or () when
   ;; nothing moved.
+  ;; OWN, when given, is (<own-before> [<earlier>]): own-before as
+  ;; own-writers-before answers it, and EARLIER the events this request wrote
+  ;; before this attempt (a completed plan's record, commit-behind CB-4).
+  ;; Those are subtracted from their writer's count, record by record; the
+  ;; writer is not truncated, so another block's record that landed between
+  ;; them and this attempt is still counted (CB-5).
   (define (behind-clauses cut writer entries . own)
     (guard (e (#t '()))
       (let* ((baseline (fold-left (lambda (acc e) (cut-join acc (list-ref e 6)))
                                   '() entries))
+             (earlier (if (and (pair? own) (pair? (cdr own)) (list? (cadr own))) (cadr own) '()))
+             ;; -> the records on writer W after MINE up to SEQ, less this
+             ;; request's own earlier ones among them
+             (records (lambda (w mine seq)
+                        (- seq mine
+                           (length (filter (lambda (e) (and (pair? e) (equal? (car e) w) (integer? (cdr e))
+                                                            (> (cdr e) mine) (<= (cdr e) seq)))
+                                           earlier)))))
              ;; A WRITER READ AT 0 HAS NOT MOVED: a log writer whose first record
              ;; is this commit's (a successor after adopt) stands at 0 before it,
              ;; and is not named behind (test/commit-behind.sc CB-3).
@@ -1768,7 +1782,7 @@
                                (filter (lambda (p)
                                          (and (not (string=? (car p) writer))
                                               (let ((mine (assoc (car p) baseline)))
-                                                (or (not mine) (< (cdr mine) (cdr p))))))
+                                                (> (records (car p) (if mine (cdr mine) 0) (cdr p)) 0))))
                                        cut))))
         (if (null? moved)
             '()
@@ -1776,7 +1790,7 @@
                   (list 'behind-records
                         (map (lambda (p)
                                (let ((mine (assoc (car p) baseline)))
-                                 (cons (car p) (- (cdr p) (if mine (cdr mine) 0)))))
+                                 (cons (car p) (records (car p) (if mine (cdr mine) 0) (cdr p)))))
                              moved)))))))
 
   ;; -> ((<log writer> . <its seq in BEFORE>) ...) for each writer an answer's
@@ -1792,18 +1806,6 @@
                                (if (assoc w acc) acc
                                    (cons (cons w (let ((b (assoc w before))) (if b (cdr b) 0))) acc)))
                              out ws))))))
-
-  ;; -> BEFORE with the completed plan's writer read just before the plan:
-  ;; a commit that completes a plan an earlier attempt wrote has that plan
-  ;; among its own records, and BEFORE (taken in this attempt) already holds
-  ;; it (commit-behind CB-4). PLAN is (<log writer> . <seq>) or #f.
-  (define (plan-before before plan)
-    (if (not (and (pair? plan) (string? (car plan)) (integer? (cdr plan))))
-        before
-        (let ((at (- (cdr plan) 1)) (b (assoc (car plan) before)))
-          (if b
-              (map (lambda (p) (if (equal? (car p) (car plan)) (cons (car p) (min (cdr p) at)) p)) before)
-              (cons (cons (car plan) at) before)))))
 
   ;; GATE, when given, is asked inside the lock before anything is retired,
   ;; and a refusal it answers is the answer, nothing retired (the commit
@@ -2319,7 +2321,8 @@
                                (let ((behind (if (and (not replay?) live)
                                                  (behind-clauses (reduce-applied-cut live)
                                                                  writer entries
-                                                                 (own-writers-before answers (plan-before before completed-plan)))
+                                                                 (own-writers-before answers before)
+                                                                 (if completed-plan (list completed-plan) '()))
                                                  '())))
                                  (with-cleanup
                                    (append (list 'ok (cons 'items answers)) behind

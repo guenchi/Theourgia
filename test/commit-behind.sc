@@ -21,6 +21,8 @@
 ;;         successor): no behind clause, its writer read at 0 has not moved
 ;;   CB-4  a commit killed after its plan record and completed by the same
 ;;         request again: no behind clause, the plan is its own record
+;;   CB-5  the same, with another block's set landed between the crash and
+;;         the retry: behind names that one record, not the plan
 (import (chezscheme))
 (define bad 0)
 (define rows-run 0)
@@ -131,6 +133,27 @@
 (want "CB-4 a commit killed after its plan record and completed by the retry answers no behind clause: the plan is its own"
       (list crashed4 (car retry4) (behind-of retry4))
       '(2 ok (#f #f)))
+
+;; CB-5, A RECORD BETWEEN THE CRASH AND THE RETRY (codex tc-sb1117-b): the
+;; plan is the commit's own and is not counted, but the set another block
+;; got in between is, on the same log writer: behind names it, one record.
+(define s5 (store-with-a-block!))
+(define d5 (car s5))
+(define c5 (cadr s5))
+(define other5 (car (car (cadr (assq 'state (cdr (run d5 "" "insert" "--under" "root" "--title" "E")))))))
+(run d5 "" "write" c5 "the crashed commit text" "--writer" "me")
+(define v5 (list-ref (assq 'projection (cdr (run d5 "" "read" c5 "--working-info" "--writer" "me"))) 4))
+(define w5 (let ((t (caddr s5))) (substring t 0 (let loop ((i 0)) (if (char=? (string-ref t i) #\:) i (loop (+ i 1)))))))
+(define cur5 (string-append w5 ":" (number->string (end-of d5))))
+(define crashed5
+  (car (crash-at 2 root home cli
+                 (list "commit" c5 "--req" "req-cb5" "--cursor" cur5 "--working-version" v5 "--writer" "me" "--store" d5))))
+(define landed5 (cadr (assq 'cursor (cdr (run d5 "" "set" other5 "note" "between the crash and the retry")))))
+(define retry5 (run d5 "" "commit" c5 "--req" "req-cb5" "--cursor" cur5 "--working-version" v5 "--writer" "me"))
+(printf "CB-5 the crash stopped at barrier ~s; the set between: ~s; the retry: ~s\n" crashed5 landed5 retry5)
+(want "CB-5 a set landed between the crash and the retry: the retry's behind names that one record, not its own plan"
+      (list crashed5 (car retry5) (behind-of retry5))
+      (list 2 'ok (list (list 'behind (list landed5)) (list 'behind-records (list (cons (car landed5) 1))))))
 
 (system (string-append "rm -rf '" root "'"))
 (printf "\n~a failures\nrows: ~a\ncommit-behind complete\n" bad rows-run)
