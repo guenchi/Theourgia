@@ -258,7 +258,7 @@ level and title, and otherwise the line those fields make, `#` times the level
 (a level that is not 1 to 6 reads as 1), a space and the title: so a section
 made by `insert` has its heading, and a retitled one shows the title it has --
 the line `export-md` and `--recursive --md` write. A datum block has no
-markdown: `--md` on one answers `(error not-markdown (id <id>) (kind datum))`.
+markdown: `--md` on one answers `(error not-markdown (id <id>) (mode datum))`.
 
 **The version is the token `--if-unchanged` compares**: the block's hash in the
 state that was read, so a caller that read a block can write it back only if
