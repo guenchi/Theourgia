@@ -39,6 +39,16 @@
 ;;         changed-files read (pending-work-counter's `children`, one per child
 ;;         listed), under 2.2 times on the larger store.
 ;;
+;;   GR-2 and GR-3 examined: the same runs of the same verbs, counted where
+;;         the state is enumerated instead of in the verb (pending-work-counter's
+;;         `examined`: the block and link lists, a clone, the whole-table
+;;         listings, each entry looked at), under 2.2 times on the larger
+;;         store. `path` and `children` count by the answer's length, so a
+;;         verb made to walk every block per question counts the same there;
+;;         `examined` counts the walk. UNDER THE DEGENERACY SWITCH the checks
+;;         enumerate the state themselves, so these rows print their reading
+;;         and are not judged, as GR-1 does for the checked verbs.
+;;
 ;; The commit and its verdict are not here (their own brief); `read` stays
 ;; linear by design.
 (import (chezscheme) (theourgia rpc) (only (theourgia reduce) pending-work-counter)
@@ -221,31 +231,42 @@
             (if judged? #t 'not-judged))))
   verbs)
 
-;; ---- the path questions, counted ---------------------------------------------
-(define (path-work st)
-  (let ((n 0))
-    (parameterize ((pending-work-counter (lambda (kind k) (when (eq? kind 'path) (set! n (+ n k))))))
-      (rpc-dispatch st (list 'export-code (out-dir)) "test"))
-    n))
-(let ((s (path-work small)) (l (path-work large)))
-  (printf "GR-2 path work of an export: small ~a large ~a\n" s l)
-  (want "GR-2 an export's path questions are counted, and on twice the store their work is under 2.2 times"
-        (list (> s 0) (and (> s 0) (< (/ (inexact l) s) 2.2)))
-        '(#t #t)))
-
-;; ---- the children questions, counted ----------------------------------------
-(define (children-work st thunk)
-  (let ((n 0))
-    (parameterize ((pending-work-counter (lambda (kind k) (when (eq? kind 'children) (set! n (+ n k))))))
+;; ---- the work, counted ----------------------------------------------------
+;; ONE RUN OF A VERB COUNTS EVERY KIND AT ONCE: -> a procedure from a kind to
+;; the work the run counted of it. `examined` is read from the same runs as
+;; `path` and `children`, so its rows add no run of a verb: under the switch
+;; each run of export-code or changed-files walks the state per question.
+(define (work-of st thunk)
+  (let ((t (make-eq-hashtable)))
+    (parameterize ((pending-work-counter (lambda (kind k) (hashtable-update! t kind (lambda (n) (+ n k)) 0))))
       (thunk st))
-    n))
+    (lambda (kind) (hashtable-ref t kind 0))))
+(define (export-run st) (rpc-dispatch st (list 'export-code (out-dir)) "test"))
+;; -> one examined row: judged plain, printed and not judged under the switch
+(define (examined-row label s l)
+  (printf "~a examined work of ~a: small ~a large ~a~a\n" (car label) (cdr label) s l
+          (if switched? " (under the switch: a reading, not judged)" ""))
+  (want (format "~a examined: ~a's enumerations of the state are counted, and on twice the store they are under 2.2 times (under the switch: not judged)" (car label) (cdr label))
+        (if switched? 'not-judged (list (> s 0) (and (> s 0) (< (/ (inexact l) s) 2.2))))
+        (if switched? 'not-judged '(#t #t))))
+
+;; ---- the path questions ------------------------------------------------------
+(let ((s (work-of small export-run)) (l (work-of large export-run)))
+  (printf "GR-2 path work of an export: small ~a large ~a\n" (s 'path) (l 'path))
+  (want "GR-2 an export's path questions are counted, and on twice the store their work is under 2.2 times"
+        (list (> (s 'path) 0) (and (> (s 'path) 0) (< (/ (inexact (l 'path)) (s 'path)) 2.2)))
+        '(#t #t))
+  (examined-row (cons "GR-2" 'export-code) (s 'examined) (l 'examined)))
+
+;; ---- the children questions --------------------------------------------------
 (for-each
   (lambda (v)
-    (let ((s (children-work small (cdr v))) (l (children-work large (cdr v))))
-      (printf "GR-3 children work of ~a: small ~a large ~a\n" (car v) s l)
+    (let ((s (work-of small (cdr v))) (l (work-of large (cdr v))))
+      (printf "GR-3 children work of ~a: small ~a large ~a\n" (car v) (s 'children) (l 'children))
       (want (format "GR-3 ~a's children questions are counted, and on twice the store their work is under 2.2 times" (car v))
-            (list (> s 0) (and (> s 0) (< (/ (inexact l) s) 2.2)))
-            '(#t #t))))
+            (list (> (s 'children) 0) (and (> (s 'children) 0) (< (/ (inexact (l 'children)) (s 'children)) 2.2)))
+            '(#t #t))
+      (examined-row (cons "GR-3" (car v)) (s 'examined) (l 'examined))))
   (filter (lambda (v) (memq (car v) '(export-code changed-files))) verbs))
 
 (system (string-append "rm -rf '" root "'"))

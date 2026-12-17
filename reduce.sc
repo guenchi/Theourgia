@@ -193,12 +193,15 @@
   ;; and the change stream): the first ensure-block! of an id places it, a
   ;; tombstone keeps its place, and an id is never made twice. A block is
   ;; found by id through block-index; the alist is the reverse of
-  ;; blocks-rev, kept until the next block is made.
+  ;; blocks-rev, kept until the next block is made. Each call is counted as
+  ;; examined, every block in the list (examined!): the list is the walk.
   (define (reduction-blocks r)
-    (or (reduction-block-forward r)
-        (let ((forward (reverse (reduction-blocks-rev r))))
-          (reduction-block-forward-set! r forward)
-          forward)))
+    (let ((blocks (or (reduction-block-forward r)
+                      (let ((forward (reverse (reduction-blocks-rev r))))
+                        (reduction-block-forward-set! r forward)
+                        forward))))
+      (examined! (length blocks))
+      blocks))
   (define (make-block-index) (make-hashtable equal-hash equal?))
 
   ;; THE LINKS IN THE ORDER THEY WERE MADE, as every reader that observes
@@ -206,12 +209,15 @@
   ;; links-rev, kept until the next link is made or removed. A block's own
   ;; links are found by id through links-out (by from) and links-in (by
   ;; to), so a read of one block does not walk every link the store holds,
-  ;; and making a link is one cons, not a copy of the list.
+  ;; and making a link is one cons, not a copy of the list. Each call is
+  ;; counted as examined, every link in the list.
   (define (reduction-links r)
-    (or (reduction-links-forward r)
-        (let ((forward (reverse (reduction-links-rev r))))
-          (reduction-links-forward-set! r forward)
-          forward)))
+    (let ((links (or (reduction-links-forward r)
+                     (let ((forward (reverse (reduction-links-rev r))))
+                       (reduction-links-forward-set! r forward)
+                       forward))))
+      (examined! (length links))
+      links))
   (define (make-links-index) (make-hashtable equal-hash equal?))
   (define (links-reset! r)
     (reduction-links-rev-set! r '())
@@ -656,6 +662,7 @@
       (list-sort
         (lambda (a b) (string<? (car a) (car b)))
         (let-values (((ks vs) (hashtable-entries (consumption-by-plan c))))
+          (examined! (vector-length ks))
           (let loop ((i 0) (out '()))
             (if (= i (vector-length ks))
                 out
@@ -774,6 +781,7 @@
   ;; index and its alist both hold. The pasts index is copied mutable, the
   ;; copy adding to it as it reduces.
   (define (reduce-clone r)
+    (examined! (length (reduction-blocks-rev r)))
     (let* ((index (make-block-index))
            (rev (map (lambda (p)
                        (let* ((b (cdr p))
@@ -929,6 +937,16 @@
     (make-pq (hashtable-copy (pq-waiters q) #t) (hashtable-copy (pq-gated q) #t) (hashtable-copy (pq-by-id q) #t)
              (vector-prefix-copy (pq-heap q) (pq-size q) (vector-length (pq-heap q))) (pq-size q) (pq-next q)))
   (define (work! kind n) (let ((c (pending-work-counter))) (when c (c kind n))))
+  ;; THE WORK OF AN ENUMERATION OF THE WHOLE STATE, kind `examined`: counted
+  ;; where the state is enumerated (the block and link lists, cvec->list, a
+  ;; clone, the whole-table listings below), one count per call with the
+  ;; number of entries looked at, so a verb that walks the state once per
+  ;; question shows in the count however short its answers. A syntax form,
+  ;; so N is evaluated only when a counter is installed: without one a call
+  ;; costs the parameter's read, as work! does, and no `length`.
+  (define-syntax examined!
+    (syntax-rules ()
+      ((_ n) (let ((c (pending-work-counter))) (when c (c 'examined n))))))
   (define (rec-event rec) (cons (rec-writer rec) (rec-seq rec)))
 
   ;; THE HEAP, least first by writer then seq, then arrival: two copies of
@@ -1286,10 +1304,14 @@
     (hashtable-set! (decls-index t) name (cons (decls-touch t) candidates))
     (decls-touch-set! t (+ (decls-touch t) 1)))
   ;; every name, in no order: each reader sorts
-  (define (decls-names t) (vector->list (hashtable-keys (decls-index t))))
+  (define (decls-names t)
+    (let ((names (hashtable-keys (decls-index t))))
+      (examined! (vector-length names))
+      (vector->list names)))
   ;; -> ((<name> . <candidates>) ...), the last touched first
   (define (decls-alist t)
     (let-values (((names entries) (hashtable-entries (decls-index t))))
+      (examined! (vector-length names))
       (map cdr
            (list-sort (lambda (a b) (> (car a) (car b)))
                       (map (lambda (n e) (cons (car e) (cons n (cdr e))))
@@ -2618,6 +2640,7 @@
   ;; sorted by the key as written, for comparing the table with its walk.
   (define (state-path-holders r)
     (let-values (((ks vs) (hashtable-entries (structure-holders (reduction-structure r)))))
+      (examined! (vector-length ks))
       (list-sort (lambda (a b) (string<? (datum-text (car a)) (datum-text (car b))))
                  (map (lambda (k set) (cons k (list-sort string<? (vector->list (hashtable-keys set)))))
                       (vector->list ks) (vector->list vs)))))
@@ -2910,6 +2933,7 @@
   ;; in the order the blocks were made.)
   (define (state-duplicated-paths r)
     (let-values (((ks vs) (hashtable-entries (structure-holders (reduction-structure r)))))
+      (examined! (vector-length ks))
       (map cdr
            (list-sort (lambda (a b)
                         (or (string<? (car (car a)) (car (car b)))
@@ -3250,7 +3274,9 @@
       (cond ((< k 0) #f)
             ((keep? (vector-ref (cvec-vec cv) k)) (vector-ref (cvec-vec cv) k))
             (else (loop (- k 1))))))
+  ;; counted as examined: every entry it looks at, kept or not
   (define (cvec->list cv keep?)
+    (examined! (cvec-count cv))
     (let loop ((k (- (cvec-count cv) 1)) (out '()))
       (if (< k 0) out
           (loop (- k 1) (let ((e (vector-ref (cvec-vec cv) k))) (if (keep? e) (cons e out) out))))))
