@@ -154,7 +154,7 @@
               (and (integer? e) (integer? sm) (integer? lg) (> sm e) (= (- lg e) (* 2 (- sm e))))))
       (list '() '() '() #t))
 
-;; ---- the verbs, timed by user CPU ------------------------------------------
+;; ---- the verbs, timed by CPU time ------------------------------------------
 ;; (each verb's answer is checked once on every store, outside the timed
 ;; runs, after the list below: GR-0b)
 (define (out-dir) (string-append root "/out-" (number->string (random 1000000000))))
