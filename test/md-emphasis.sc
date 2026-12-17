@@ -41,6 +41,25 @@
 ;;         times the reads at 200, and at 800 within 2.5 times the reads at
 ;;         400; each closer has a shape whose row it alone keeps green
 ;;   ME-4c CONTROL: the counted entry parses as md->blocks does and counts
+;;         reads
+;;
+;; A TEST OF "AT LEAST K" COUNTS TO K (md.sc delim-at? and find-delim, the
+;; loop `same`). Both counted the whole run of the character at every
+;; position of it, so a letter then N asterisks read about N squared. The
+;; count now stops at K; the answers are the same, and delim-at?'s reads go
+;; through VISIT too.
+;;   ME-5  a letter then 1 to 12 of `*`, of `_`, of the two alternating and
+;;         of `*` then `_`, and each such run then a letter: inline-parse
+;;         answers what it answered on 4b1d1da (literals read there)
+;;   ME-6  every text of up to seven characters from "*_a " and a line end,
+;;         through inline-parse, by a digest of the printed parses (read on
+;;         4b1d1da); on a difference it names the first chunk of 10000 that
+;;         differs
+;;   ME-6c CONTROL: the kept chunk digests agree with this tree's parses
+;;   ME-7  the cost by count (inline-parse's VISIT): a letter then N of `*`
+;;         and of `_`, and N of them then a letter, the reads at 400 within
+;;         2.5 times the reads at 200, and at 800 within 2.5 times the reads
+;;         at 400
 (import (chezscheme) (theourgia md) (only (theourgia digest) sha256 bytevector->hex))
 
 (define bad 0)
@@ -322,6 +341,155 @@
                      (> (reads t) 0))))
            shapes)
       '((#t #t) (#t #t) (#t #t) (#t #t)))
+
+;; ---- a run of at least K counts to K ----------------------------------------
+;; inline-parse's answers on 4b1d1da, the whole-run count's tree
+(define (inline-or-raised t)
+  (guard (e (#t (list 'RAISED (if (and (condition? e) (message-condition? e)) (condition-message e) e))))
+    (inline-parse t)))
+(define long-run-literals
+  '(("a*" ("a*"))
+    ("a_" ("a_"))
+    ("a**" ("a**"))
+    ("a__" ("a__"))
+    ("a*_" ("a*_"))
+    ("a***" ("a" (em "*")))
+    ("a___" ("a" (em "_")))
+    ("a*_*" ("a" (em "_")))
+    ("a**_" ("a**_"))
+    ("a****" ("a" (em "*") "*"))
+    ("a____" ("a" (em "_") "_"))
+    ("a*_*_" ("a" (em "_") "_"))
+    ("a**__" ("a**__"))
+    ("a*****" ("a" (strong "*")))
+    ("a_____" ("a" (strong "_")))
+    ("a*_*_*" ("a" (em "_") "_*"))
+    ("a***__" ("a" (em "*") "__"))
+    ("a******" ("a" (strong "*") "*"))
+    ("a______" ("a" (strong "_") "_"))
+    ("a*_*_*_" ("a" (em "_") (em "*")))
+    ("a***___" ("a" (em "*") (em "_")))
+    ("a*******" ("a" (strong "*") "**"))
+    ("a_______" ("a" (strong "_") "__"))
+    ("a*_*_*_*" ("a" (em "_") (em "*") "*"))
+    ("a****___" ("a" (em "*") "*" (em "_")))
+    ("a********" ("a" (strong "*") (em "*")))
+    ("a________" ("a" (strong "_") (em "_")))
+    ("a*_*_*_*_" ("a" (em "_") (em "*") "*_"))
+    ("a****____" ("a" (em "*") "*" (em "_") "_"))
+    ("a*********" ("a" (strong "*") (em "*") "*"))
+    ("a_________" ("a" (strong "_") (em "_") "_"))
+    ("a*_*_*_*_*" ("a" (em "_") (em "*") (em "_")))
+    ("a*****____" ("a" (strong "*") (em "_") "_"))
+    ("a**********" ("a" (strong "*") (strong "*")))
+    ("a__________" ("a" (strong "_") (strong "_")))
+    ("a*_*_*_*_*_" ("a" (em "_") (em "*") (em "_") "_"))
+    ("a*****_____" ("a" (strong "*") (strong "_")))
+    ("a***********" ("a" (strong "*") (strong "*") "*"))
+    ("a___________" ("a" (strong "_") (strong "_") "_"))
+    ("a*_*_*_*_*_*" ("a" (em "_") (em "*") (em "_") "_*"))
+    ("a******_____" ("a" (strong "*") "*" (strong "_")))
+    ("a************" ("a" (strong "*") (strong "*") "**"))
+    ("a____________" ("a" (strong "_") (strong "_") "__"))
+    ("a*_*_*_*_*_*_" ("a" (em "_") (em "*") (em "_") (em "*")))
+    ("a******______" ("a" (strong "*") "*" (strong "_") "_"))
+    ("*a" ("*a"))
+    ("_a" ("_a"))
+    ("**a" ("**a"))
+    ("__a" ("__a"))
+    ("*_a" ("*_a"))
+    ("***a" ((em "*") "a"))
+    ("___a" ((em "_") "a"))
+    ("*_*a" ((em "_") "a"))
+    ("**_a" ("**_a"))
+    ("****a" ((em "*") "*a"))
+    ("____a" ((em "_") "_a"))
+    ("*_*_a" ((em "_") "_a"))
+    ("**__a" ("**__a"))
+    ("*****a" ((strong "*") "a"))
+    ("_____a" ((strong "_") "a"))
+    ("*_*_*a" ((em "_") "_*a"))
+    ("***__a" ((em "*") "__a"))
+    ("******a" ((strong "*") "*a"))
+    ("______a" ((strong "_") "_a"))
+    ("*_*_*_a" ((em "_") (em "*") "a"))
+    ("***___a" ((em "*") (em "_") "a"))
+    ("*******a" ((strong "*") "**a"))
+    ("_______a" ((strong "_") "__a"))
+    ("*_*_*_*a" ((em "_") (em "*") "*a"))
+    ("****___a" ((em "*") "*" (em "_") "a"))
+    ("********a" ((strong "*") (em "*") "a"))
+    ("________a" ((strong "_") (em "_") "a"))
+    ("*_*_*_*_a" ((em "_") (em "*") "*_a"))
+    ("****____a" ((em "*") "*" (em "_") "_a"))
+    ("*********a" ((strong "*") (em "*") "*a"))
+    ("_________a" ((strong "_") (em "_") "_a"))
+    ("*_*_*_*_*a" ((em "_") (em "*") (em "_") "a"))
+    ("*****____a" ((strong "*") (em "_") "_a"))
+    ("**********a" ((strong "*") (strong "*") "a"))
+    ("__________a" ((strong "_") (strong "_") "a"))
+    ("*_*_*_*_*_a" ((em "_") (em "*") (em "_") "_a"))
+    ("*****_____a" ((strong "*") (strong "_") "a"))
+    ("***********a" ((strong "*") (strong "*") "*a"))
+    ("___________a" ((strong "_") (strong "_") "_a"))
+    ("*_*_*_*_*_*a" ((em "_") (em "*") (em "_") "_*a"))
+    ("******_____a" ((strong "*") "*" (strong "_") "a"))
+    ("************a" ((strong "*") (strong "*") "**a"))
+    ("____________a" ((strong "_") (strong "_") "__a"))
+    ("*_*_*_*_*_*_a" ((em "_") (em "*") (em "_") (em "*") "a"))
+    ("******______a" ((strong "*") "*" (strong "_") "_a"))))
+(want "ME-5 a letter then 1 to 12 of `*`, of `_`, alternating and halved, and each run then a letter: inline-parse answers as on 4b1d1da"
+      (filter (lambda (e) (not (equal? (inline-or-raised (car e)) (cadr e)))) long-run-literals)
+      '())
+(define (texts-over alphabet longest)
+  (let ((k (string-length alphabet)))
+    (let loop ((len 1) (out '()))
+      (if (> len longest)
+          (reverse out)
+          (loop (+ len 1)
+                (let each ((i 0) (out out))
+                  (if (= i (expt k len))
+                      out
+                      (each (+ i 1)
+                            (cons (list->string
+                                    (let digits ((j i) (m len) (cs '()))
+                                      (if (= m 0) cs
+                                          (digits (quotient j k) (- m 1)
+                                                  (cons (string-ref alphabet (remainder j k)) cs)))))
+                                  out)))))))))
+(define seven-set (texts-over "*_a \n" 7))
+(define seven-parses (map inline-or-raised seven-set))
+(define seven-chunk 10000)
+(define seven-kept '(97655 "41b1bb071f70445931c79dd8a4ff71837e8074eb7df8d7fac65f733270435a1f" ("d764fe226444bf3f17ec33e2f80ed5d9e9bafe3f7c6961ce6904c852314a6cbf" "5f26ab726a227e46c8719203ecb922a818a65070c727a3138d4b628216dd6b58" "e50ce1fe43dd902edc518478eef62f70115cd712073088ce67d4ea1fdb8c305d" "a252f4ae3eccbef20edbccb14656419575e73d345d5063d4e4485bfad15c9205" "b0103eaadf30457cbf68d541772e5061911d4d2df5e3524f9f5780de019d7628" "e14672051dce634d8643694c581b0611f109d8740030ac469f8dfafd4ba7e13f" "f3f11e15b70fe1ddd9f6bd24ff6feea21e803863e1f9e565e726a1ec1462e5ef" "7822fbfc3f5087aa6ec1419d5ab3d3412e182fb48d756f454bf18c6319ff11ba" "d661e6036dfff1e065a0baf81e43e20c4c868984b2dc2e0efa15b07bd6824186" "f100e2dbf02c0402fe9f72fc94d27ebc01140faf1c872ee3f5817f01be2b3c8a")))
+(define (seven-first-differing)
+  (let loop ((k 0) (rest seven-parses) (texts seven-set) (kept (caddr seven-kept)))
+    (if (null? rest)
+        #f
+        (let* ((m (min seven-chunk (length rest)))
+               (chunk (list-head rest m)))
+          (if (and (pair? kept) (equal? (digest-of chunk) (car kept)))
+              (loop (+ k 1) (list-tail rest m) (list-tail texts m) (cdr kept))
+              (list 'chunk k 'first-index (* k seven-chunk) 'text (car texts) 'parse (car chunk)))))))
+(want "ME-6 every text of up to seven characters from \"*_a \" and a line end parses through inline-parse as on 4b1d1da (count and digest of the printed parses; on a difference, the first chunk that differs)"
+      (let ((d (digest-of seven-parses)))
+        (list (length seven-set) d (and (not (equal? d (cadr seven-kept))) (seven-first-differing))))
+      (list (car seven-kept) (cadr seven-kept) #f))
+(want "ME-6c CONTROL: the kept chunk digests are the parses' own: 10 of them, and no chunk differs"
+      (list (length (caddr seven-kept)) (seven-first-differing))
+      '(10 #f))
+(define long-runs
+  (list (list "\"a\" then N *" (lambda (n) (string-append "a" (rep n "*"))))
+        (list "\"a\" then N _" (lambda (n) (string-append "a" (rep n "_"))))
+        (list "N * then \"a\"" (lambda (n) (string-append (rep n "*") "a")))
+        (list "N _ then \"a\"" (lambda (n) (string-append (rep n "_") "a")))))
+(for-each
+  (lambda (shape)
+    (let ((c (map (lambda (n) (reads ((cadr shape) n))) '(200 400 800))))
+      (printf "ME-7 reading, ~a: reads at 200 400 800 ~s\n" (car shape) c)
+      (want (format "ME-7 ~a: the reads at 400 within 2.5 times those at 200, and at 800 within 2.5 times those at 400" (car shape))
+            (list (> (car c) 0) (<= (cadr c) (* 5/2 (car c))) (<= (caddr c) (* 5/2 (cadr c))))
+            '(#t #t #t))))
+  long-runs)
 
 (printf "\n~a failures\nrows: ~a\nmd-emphasis complete\n" bad rows-run)
 (exit (if (= bad 0) 0 1))

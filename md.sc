@@ -637,7 +637,7 @@
   ;; costs a search to the end of its own. So is each emphasis closer, each
   ;; of emphasis-chars with a run of one and of two, asked from each opener
   ;; of its kind. The wrappers are made once per call whatever the text
-  ;; holds. VISIT, when given, is find-close's and find-delim's
+  ;; holds. VISIT, when given, is find-close's, find-delim's and delim-at?'s
   ;; (inline-parse).
   (define (parse-inline text bytes base . visit)
     (let* ((n (string-length text))
@@ -689,12 +689,12 @@
                        (cons (list 'code (substring text (+ i run) close)) (flush)))
                  (loop (+ i 1) (cons (string-ref text i) plain) out))))
           ;; strong before emphasis: ** and __ are two characters
-          ((and (delim-at? text i 2) ((next-delim (string-ref text i) 2) (+ i 2)))
+          ((and (apply delim-at? text i 2 visit) ((next-delim (string-ref text i) 2) (+ i 2)))
            => (lambda (close)
                 (loop (+ close 2) '()
                       (cons (cons 'strong (apply parse-inline (substring text (+ i 2) close) bytes (+ base i 2) visit))
                             (flush)))))
-          ((and (delim-at? text i 1) ((next-delim (string-ref text i) 1) (+ i 1)))
+          ((and (apply delim-at? text i 1 visit) ((next-delim (string-ref text i) 1) (+ i 1)))
            => (lambda (close)
                 (loop (+ close 1) '()
                       (cons (cons 'em (apply parse-inline (substring text (+ i 1) close) bytes (+ base i 1) visit))
@@ -735,21 +735,32 @@
   ;; THE EMPHASIS CHARACTERS, the one list delim-at? opens on and
   ;; parse-inline makes its closers from (each with a run of one and of two)
   (define emphasis-chars '(#\* #\_))
-  (define (delim-at? text i k)
+  ;; -> whether an emphasis character opens a run of at least K at I in
+  ;; TEXT, a character follows the K, and it is not a space or a line end.
+  ;; A RUN OF AT LEAST K IS A RUN WHOSE FIRST K CHARACTERS ARE THE CHARACTER:
+  ;; the count stops at K, so a long run is not read to its end at every
+  ;; position of it. VISIT, when given, is called with the index of every
+  ;; character the test reads (inline-parse).
+  (define (delim-at? text i k . visit)
     (let ((n (string-length text)))
+      (define (at j)
+        (when (pair? visit) ((car visit) j))
+        (string-ref text j))
       (and (< (+ i k) n)
-           (memv (string-ref text i) emphasis-chars)
-           (let same ((j i) (m 0))
-             (if (and (< j n) (char=? (string-ref text j) (string-ref text i)))
-                 (same (+ j 1) (+ m 1))
-                 (>= m k)))
-           (not (memv (string-ref text (+ i k)) '(#\space #\newline))))))
+           (let ((c (at i)))
+             (and (memv c emphasis-chars)
+                  (let same ((j i) (m 0))
+                    (cond ((>= m k) #t)
+                          ((and (< j n) (char=? (at j) c)) (same (+ j 1) (+ m 1)))
+                          (else #f)))
+                  (not (memv (at (+ i k)) '(#\space #\newline))))))))
 
   ;; -> the least index I AFTER FROM such that C repeats at least K times
   ;; from I in TEXT, I + K is at most its length, and the character before I
   ;; is not a space or a line end; else #f. The test reads I alone, not FROM.
-  ;; VISIT, when given, is called with the index of every character the
-  ;; tests at each position read (inline-parse).
+  ;; The count of the run stops at K, as delim-at?'s does. VISIT, when
+  ;; given, is called with the index of every character the tests at each
+  ;; position read (inline-parse).
   (define (find-delim text from c k . visit)
     (let ((n (string-length text)))
       (define (at j)
@@ -761,9 +772,9 @@
           ((>= i n) #f)
           ((and (char=? (at i) c)
                 (let same ((j i) (m 0))
-                  (if (and (< j n) (char=? (at j) c))
-                      (same (+ j 1) (+ m 1))
-                      (>= m k)))
+                  (cond ((>= m k) #t)
+                        ((and (< j n) (char=? (at j) c)) (same (+ j 1) (+ m 1)))
+                        (else #f)))
                 (> i from)
                 (not (memv (at (- i 1)) '(#\space #\newline))))
            i)
@@ -810,7 +821,8 @@
   ;; ONE STRING'S INLINE PARSE, for the rows that count the closers' reads
   ;; (md-brackets, md-emphasis): TEXT parsed as a paragraph's joined lines
   ;; are, its character map the string's own UTF-8 offsets, and VISIT, when
-  ;; given, called with every index find-close and find-delim read.
+  ;; given, called with every index find-close, find-delim and delim-at?
+  ;; read.
   ;; md->blocks never passes it.
   (define (inline-parse text . visit)
     (let ((n (string-length text)))
