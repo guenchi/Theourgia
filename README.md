@@ -1876,10 +1876,11 @@ frame -- read it whole); `(changed <id> <field>)`, `(changed <id> position)`,
 `(changed <id> parent)`, `(changed <id> ord)`; `(conflict <id> <what>)` and
 `(resolved <id> <what>)` for a field, a position, or the structure (`cycle`,
 `orphan`, `unplaced`, `nested`); `(edge-added <from> <rel> <to> (event <writer>
-. <seq>))` and `(edge-removed <from> <rel> <to>)`. A reload that fails is
-reported as `(error store-unreadable (reason ...))`, with no revision, and the
-stream goes on; so does a further request on the connection, answered `(error
-bad-request (reason subscribed))`.
+. <seq>))` and `(edge-removed <from> <rel> <to>)`. The order of the items inside
+one publication is not specified, and a consumer must not rely on it. A reload
+that fails is reported as `(error store-unreadable (reason ...))`, with no
+revision, and the stream goes on; so does a further request on the connection,
+answered `(error bad-request (reason subscribed))`.
 
 A commit made outside the daemon -- another process writing to the store
 directly -- arrives too: while anyone is subscribed, the daemon compares the
