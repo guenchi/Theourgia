@@ -634,22 +634,22 @@
   ;; THE NEXT "]]" AND THE NEXT "]" ARE EACH ONE SEARCH OVER THIS TEXT, asked
   ;; through remembered-search: the `[[` rule asks the first from each `[[`,
   ;; link-at the second from each `[`, and an opener with no close no longer
-  ;; costs a search to the end of its own. So is each emphasis closer, `*`
-  ;; and `_` with a run of one and of two, asked from each opener of its
-  ;; kind. The six wrappers are made once per call whatever the text holds.
-  ;; VISIT, when given, is find-close's and find-delim's (inline-parse).
+  ;; costs a search to the end of its own. So is each emphasis closer, each
+  ;; of emphasis-chars with a run of one and of two, asked from each opener
+  ;; of its kind. The wrappers are made once per call whatever the text
+  ;; holds. VISIT, when given, is find-close's and find-delim's
+  ;; (inline-parse).
   (define (parse-inline text bytes base . visit)
     (let* ((n (string-length text))
            (next-refs-close (remembered-search (lambda (from) (apply find-close text from "]]" visit))))
            (next-link-close (remembered-search (lambda (from) (apply find-close text from "]" visit))))
-           (next-star-1 (remembered-search (lambda (from) (apply find-delim text from #\* 1 visit))))
-           (next-star-2 (remembered-search (lambda (from) (apply find-delim text from #\* 2 visit))))
-           (next-under-1 (remembered-search (lambda (from) (apply find-delim text from #\_ 1 visit))))
-           (next-under-2 (remembered-search (lambda (from) (apply find-delim text from #\_ 2 visit))))
+           (closer (lambda (c k) (remembered-search (lambda (from) (apply find-delim text from c k visit)))))
+           (closers (map (lambda (c) (list c (closer c 1) (closer c 2))) emphasis-chars))
            (next-delim (lambda (c k)
-                         (if (char=? c #\*)
-                             (if (= k 1) next-star-1 next-star-2)
-                             (if (= k 1) next-under-1 next-under-2)))))
+                         (let ((e (assv c closers)))
+                           (unless e
+                             (assertion-violation 'parse-inline "not an emphasis character" c))
+                           (if (= k 1) (cadr e) (caddr e))))))
       (let loop ((i 0) (plain '()) (out '()))
         (define (flush)
           (if (null? plain)
@@ -732,10 +732,13 @@
            (char=? (string-ref text i) #\&)
            (or (try "&lt;" #\<) (try "&gt;" #\>) (try "&amp;" #\&) (try "&#13;" #\return)))))
 
+  ;; THE EMPHASIS CHARACTERS, the one list delim-at? opens on and
+  ;; parse-inline makes its closers from (each with a run of one and of two)
+  (define emphasis-chars '(#\* #\_))
   (define (delim-at? text i k)
     (let ((n (string-length text)))
       (and (< (+ i k) n)
-           (memv (string-ref text i) '(#\* #\_))
+           (memv (string-ref text i) emphasis-chars)
            (let same ((j i) (m 0))
              (if (and (< j n) (char=? (string-ref text j) (string-ref text i)))
                  (same (+ j 1) (+ m 1))
