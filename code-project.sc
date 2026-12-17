@@ -21,7 +21,7 @@
           (rename (only (theourgia view) block-code-field) (block-code-field code-field))
           (rnrs) (theourgia languages) (theourgia text-code) (theourgia code-markers)
           (theourgia store) (theourgia reduce) (theourgia baseline) (theourgia operation-packet)
-          (only (theourgia log) store-id-of atomic-write!)
+          (only (theourgia log) store-id-of atomic-write! atomic-write-scratch!)
           (only (theourgia timing-wrappers) timed)
           (only (theourgia ffi) directory-entries file-is-directory? file-is-regular? mkdir-p!
                 entry-bytes progress! fault-pause!)
@@ -429,10 +429,24 @@
           (let ((end (+ at (bytevector-length (cadr (car es))))))
             (loop (cdr es) end (cons (list (car (car es)) at end) out))))))
 
+  ;; -> the write export-code-view makes each file with, from its optional
+  ;; arguments: the third, when given, is the durability.
+  (define (export-writer opts)
+    (let ((d (if (and (pair? opts) (pair? (cdr opts)) (pair? (cddr opts))) (caddr opts) 'durable)))
+      (case d
+        ((durable) atomic-write!)
+        ((scratch) atomic-write-scratch!)
+        (else (assertion-violation 'export-code-view "durability must be durable or scratch" d)))))
+
   ;; OVERLAY, when given: a procedure from the outputs to the outputs written,
   ;; the working tree's structural drafts laid over them (working.sc). MAP?,
-  ;; after it: the answer carries the block map (--map).
+  ;; after it: the answer carries the block map (--map). DURABILITY, after
+  ;; that: `durable`, the default, writes each file with atomic-write!;
+  ;; `scratch` with atomic-write-scratch!, for a directory that meets the
+  ;; condition written at that definition (log.sc). Any other value is
+  ;; refused before anything is written.
   (define (export-code-view store dir raw? view . opts)
+    (define write! (export-writer opts))
     (answer
       (lambda ()
         (let* ((overlay (and (pair? opts) (car opts)))
@@ -445,7 +459,7 @@
           ;; conn-killed-pending, whose rows need a request that keeps
           ;; progressing while its connection runs or after it is killed.
           (for-each (lambda (out) (let ((path (string-append dir "/" (car out))))
-                                   (mkdir-p! (parent-directory path)) (atomic-write! path (cadr out) 'working)
+                                   (mkdir-p! (parent-directory path)) (write! path (cadr out) 'working)
                                    (progress!)
                                    (fault-pause! '(export-slow keepalive-late keepalive-never keepalive-error
                                                    keepalive-stale keepalive-raise conn-killed-pending)

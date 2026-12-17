@@ -96,7 +96,7 @@
           scan-segment
           transcript? transcript-of transcript-bytes transcript-frames
           transcript-covered transcript-ending replay-scan transcript-extend
-          atomic-write!
+          atomic-write! atomic-write-scratch!
           segment-file-name segment-file-number
           store-writers writer-directory retired-successor retired-of
           store-state-snapshot snapshot-current-segments segment-shrank? segment-version-now
@@ -220,18 +220,42 @@
   ;; yields suppressed, so its own fsync! and fsync-dir! do not yield, and
   ;; the write yields once, after the rename and the directory's flush.
   (define (atomic-write! path bytes stage)
+    (atomic-replace! 'atomic-write! path bytes stage #t))
+
+  ;; A WRITE NOT MADE DURABLE: atomic-write!'s one sequence without the
+  ;; file's flush and the directory's. A reader still never sees half a
+  ;; file, since the temporary and the rename are the same; what is given up
+  ;; is that the file survives a crash. A caller may ask for it only when
+  ;; all three hold:
+  ;;   (1) the directory written into is created by the same call that
+  ;;       writes into it;
+  ;;   (2) no process reads a file of it after a crash: nothing reuses it by
+  ;;       name and nothing caches it;
+  ;;   (3) the caller removes the directory when it returns, and a directory
+  ;;       left by a raise or a crash is never read, and is removed or
+  ;;       stepped over by name before any reuse.
+  ;; Then no reader can meet a file a crash left half made. The callers say
+  ;; at their call how they meet it (eval-runner.sc, landing-files.sc).
+  (define (atomic-write-scratch! path bytes stage)
+    (atomic-replace! 'atomic-write-scratch! path bytes stage #f))
+
+  ;; THE ONE SEQUENCE: the checks, the exclusive temporary, the write (whose
+  ;; failure removes the temporary), the close, the rename and the one yield
+  ;; at the end, all under STAGE. DURABLE? adds the temporary's fsync before
+  ;; the close and the directory's after the rename.
+  (define (atomic-replace! who path bytes stage durable?)
     (unless (string? path)
-      (assertion-violation 'atomic-write! "path must be a string" path))
+      (assertion-violation who "path must be a string" path))
     (unless (symbol? stage)
-      (assertion-violation 'atomic-write! "stage must be a symbol" stage))
+      (assertion-violation who "stage must be a symbol" stage))
     ;; A trailing slash names a directory; renaming a file over one
     ;; fails after the temporary has been written, which leaves a stray
     ;; file and reports the failure at the wrong step.
     (when (and (> (string-length path) 0)
                (char=? (string-ref path (- (string-length path) 1)) #\/))
-      (assertion-violation 'atomic-write! "target must not end in a slash" path))
+      (assertion-violation who "target must not end in a slash" path))
     (unless (bytevector? bytes)
-      (assertion-violation 'atomic-write! "contents must be a bytevector" bytes))
+      (assertion-violation who "contents must be a bytevector" bytes))
     (let ((written (with-no-yield (lambda ()
     (parameterize ((theourgia-stage stage))
     (let ((tmp (create-temp! path))
@@ -257,7 +281,7 @@
                        (guard (e2 (#t (void))) (unlink! tmp))
                        (raise e)))
               (write-all! fd bytes tmp))
-            (fsync! fd tmp stage)
+            (when durable? (fsync! fd tmp stage))
             ;; CLOSED HERE, WHERE ITS FAILURE CAN STILL STOP THE INSTALL.
             ;; Leaving the close to the unwind alone was a regression:
             ;; that path swallows errors so that it cannot replace an
@@ -273,7 +297,7 @@
               (set-box! open? #f)
               (guard (e (#t (void))) (fd-close fd))))))
       (rename-over! tmp path)
-      (fsync-dir! dir stage)
+      (when durable? (fsync-dir! dir stage))
       path))))))
       (io-yield!)
       written))

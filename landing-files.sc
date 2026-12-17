@@ -590,8 +590,11 @@
             (if blocked
                 (begin (remove-tree! root) (append answer (list (list 'reference-unavailable blocked))))
                 (let ((da (string-append root "/a")) (db (string-append root "/b")))
-                  (export-code-view store da #t (lambda () a))
-                  (export-code-view store db #t (lambda () b))
+                  ;; SCRATCH (log.sc atomic-write-scratch!): ROOT is made just
+                  ;; above, after a leftover of this process id is removed
+                  ;; unread, and it is removed below when the call returns.
+                  (export-code-view store da #t (lambda () a) #f #f 'scratch)
+                  (export-code-view store db #t (lambda () b) #f #f 'scratch)
                   (let ((reference (compare-trees (read-tree da) (read-tree db)))
                         (items (cdr (cadr answer))))
                     (remove-tree! root)

@@ -430,7 +430,10 @@
                                       (open-and-reduce key)))))
                      (set! seen state)
                      state)))
-           (exported (export-code-view key tree #t view)))
+           ;; SCRATCH (log.sc atomic-write-scratch!): tree/ is made by in-scratch
+           ;; for this call, under a name claimed exclusively and never entered
+           ;; again, and removed by its dynamic-wind on every exit.
+           (exported (export-code-view key tree #t view #f #f 'scratch)))
       (if (not (and (pair? exported) (eq? 'ok (car exported))))
           (list 'error 'projection-failed exported)
           (begin
