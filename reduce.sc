@@ -51,7 +51,7 @@
           text-field-types value-kind
           state-read state-outline outline-subtree state-dump state-hash state-datum block-hash
           resolve-ref-target ast-with-targets
-          state-path-claimants state-duplicated-paths
+          state-path-claimants state-duplicated-paths state-path-holders
           reserved-relation-names state-reserved-relation-records
           state-structure state-siblings state-children state-sibling-last-ord state-sibling-bracket reduction-facts state-refs state-tags state-event-cut state-event-past cut-usable? cut-id
           cut-covers? state-put-events block-creation event-actor state-field-events state-field-contested? state-block-ids state-link-events
@@ -2638,9 +2638,10 @@
   (define (datum-text x) (call-with-string-output-port (lambda (p) (write x p))))
   ;; THE PATHS THE TABLE HOLDS, each with its holders: (((kind mode path) id ...) ...),
   ;; sorted by the key as written, for comparing the table with its walk.
+  ;; It examines every key and every holder of every set it lists.
   (define (state-path-holders r)
     (let-values (((ks vs) (hashtable-entries (structure-holders (reduction-structure r)))))
-      (examined! (vector-length ks))
+      (examined! (fold-left (lambda (n set) (+ n (hashtable-size set))) (vector-length ks) (vector->list vs)))
       (list-sort (lambda (a b) (string<? (datum-text (car a)) (datum-text (car b))))
                  (map (lambda (k set) (cons k (list-sort string<? (vector->list (hashtable-keys set)))))
                       (vector->list ks) (vector->list vs)))))
@@ -2930,24 +2931,28 @@
   ;; holder table's keys of those two kinds with a string path and two or more
   ;; holders, sorted by path and then by kind (file before library), a total
   ;; order. (A walk sorted by path alone and left a tie between the two kinds
-  ;; in the order the blocks were made.)
+  ;; in the order the blocks were made.) It examines every key, and the holders
+  ;; of the sets it lists; a set only sized is not counted.
   (define (state-duplicated-paths r)
     (let-values (((ks vs) (hashtable-entries (structure-holders (reduction-structure r)))))
-      (examined! (vector-length ks))
-      (map cdr
-           (list-sort (lambda (a b)
-                        (or (string<? (car (car a)) (car (car b)))
-                            (and (string=? (car (car a)) (car (car b)))
-                                 (string<? (symbol->string (cdr (car a))) (symbol->string (cdr (car b)))))))
-             (filter values
-               (map (lambda (k set)
-                      (and (member (list (car k) (cadr k)) '((library datum) (file text)))
-                           (string? (caddr k))
-                           (> (hashtable-size set) 1)
-                           (cons (cons (caddr k) (car k))
-                                 (list 'duplicate-path (caddr k)
-                                       (list 'ids (list-sort string<? (vector->list (hashtable-keys set))))))))
-                    (vector->list ks) (vector->list vs)))))))
+      (let ((listed (filter (lambda (p)
+                              (let ((k (car p)))
+                                (and (member (list (car k) (cadr k)) '((library datum) (file text)))
+                                     (string? (caddr k))
+                                     (> (hashtable-size (cdr p)) 1))))
+                            (map cons (vector->list ks) (vector->list vs)))))
+        (examined! (fold-left (lambda (n p) (+ n (hashtable-size (cdr p)))) (vector-length ks) listed))
+        (map cdr
+             (list-sort (lambda (a b)
+                          (or (string<? (car (car a)) (car (car b)))
+                              (and (string=? (car (car a)) (car (car b)))
+                                   (string<? (symbol->string (cdr (car a))) (symbol->string (cdr (car b)))))))
+               (map (lambda (p)
+                      (let ((k (car p)))
+                        (cons (cons (caddr k) (car k))
+                              (list 'duplicate-path (caddr k)
+                                    (list 'ids (list-sort string<? (vector->list (hashtable-keys (cdr p)))))))))
+                    listed))))))
 
   ;; THE TOKEN IS PER BLOCK. Section 9.2 pins the datum for ONE block,
   ;; and case R10 requires that a change to a different block leave the

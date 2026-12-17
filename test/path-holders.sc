@@ -26,6 +26,13 @@
 ;;   PH-2  asked with #f for kind, mode or path, the question refuses
 ;;   PH-3  duplicated paths are the table's keys of the two judged kinds with
 ;;         two or more holders, sorted by path and then kind
+;;   PH-4  the work counter's `examined` for the holder listing
+;;         (state-path-holders) grows with the holders it lists: one path held
+;;         by N blocks and by 2N, asked the same number of times on both; and,
+;;         exactly, the keys plus every holder on PH-3's store
+;;   PH-5  the same for the duplicated paths (state-duplicated-paths): the
+;;         keys plus the holders of the sets it lists, not of a set it only
+;;         sizes
 ;;   LI-1  a block's edges, the blocks that point at it, and a link's events,
 ;;         read by id, equal what the whole link list gives, after links,
 ;;         unlinks, a snapshot's rows and a clone
@@ -267,6 +274,41 @@
       (list (list 'duplicate-path "a.py" (list 'ids (list-sort string<? (list m5 m6))))
             (list 'duplicate-path "b.sc" (list 'ids (list-sort string<? (list m3 m4))))
             (list 'duplicate-path "b.sc" (list 'ids (list-sort string<? (list m1 m2))))))
+
+(printf "== PH-4, PH-5: examined grows with the holders listed ==\n")
+;; -> the `examined` the counter is told of while THUNK runs
+(define (examined-by thunk)
+  (let ((n 0))
+    (parameterize ((pending-work-counter (lambda (kind k) (when (eq? kind 'examined) (set! n (+ n k))))))
+      (thunk))
+    n))
+;; -> a store where N text files by writer W hold the one path "p.sc"; each
+;; store has a writer of its own, since sequence numbers are counted per
+;; writer across every store here
+(define (holders-store w n)
+  (let ((s (reduce-empty)))
+    (do ((i 0 (+ i 1))) ((= i n) s) (file! s w "p.sc"))))
+;; -> PROC asked K times on S, under one counter
+(define (examined-asked k proc s)
+  (examined-by (lambda () (do ((i 0 (+ i 1))) ((= i k)) (proc s)))))
+(define holders-n (holders-store "pn" 50))
+(define holders-2n (holders-store "p2n" 100))
+;; -> (on N, on 2N, on PH-3's store): ten askings on each of the two stores,
+;; one on PH-3's, printed under LABEL
+(define (examined-reading label proc)
+  (let ((x (list (examined-asked 10 proc holders-n) (examined-asked 10 proc holders-2n)
+                 (examined-asked 1 proc d))))
+    (printf "~a examined, ten askings on N = 50 and 2N = 100 holders, one on PH-3's store: ~s\n" label x)
+    x))
+;; -> (grows? on-d): whether 2N's reading is above 1.8 times N's
+(define (examined-judged x)
+  (list (> (/ (cadr x) (car x)) 1.8) (caddr x)))
+(want "PH-4 state-path-holders: examined on 2N holders is above 1.8 times that on N; on PH-3's store, its 4 keys and 8 holders"
+      (examined-judged (examined-reading "PH-4" state-path-holders))
+      (list #t 12))
+(want "PH-5 state-duplicated-paths: examined on 2N holders is above 1.8 times that on N; on PH-3's store, its 4 keys and the 6 holders of the 3 sets it lists"
+      (examined-judged (examined-reading "PH-5" state-duplicated-paths))
+      (list #t 10))
 
 (printf "== LI-1: links by id against the whole list ==\n")
 ;; -> per block: its edges, its referrers, and each of its edges' events, by
