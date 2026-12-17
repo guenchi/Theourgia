@@ -230,7 +230,10 @@
   ;; finds it), and this one pass drops the recorded links from links-rev
   ;; and empties the table. It is an enumeration of the whole list, counted
   ;; as examined, every link it walks. links-reset! makes the list anew and
-  ;; empties the table, and reduce-clone copies it.
+  ;; empties the table, and reduce-clone copies it. Until the next
+  ;; enumeration of the whole list, links-rev and the table both keep the
+  ;; removed links: the memory held is bounded by the unlinks applied since
+  ;; the last enumeration.
   (define (links-drop-removed! r)
     (let ((removed (reduction-links-removed r)))
       (unless (zero? (hashtable-size removed))
