@@ -32,8 +32,10 @@
 ;; AN OPT-IN FOR THE CURVE: with THEOURGIA_INSERT_COST=1, one synthetic import
 ;; of 3500 one-line files -- 7000 blocks, a file block and its code block
 ;; each -- prints the series at 1000, 3000 and 7000 intents and the ratio of
-;; the last window to the tenth per phase. The rows assert only the shape;
-;; the readings are the deliverable. The curve's stderr is also stamped line
+;; the last window to the tenth per phase, single windows, as readings. TC-2
+;; asserts the series' shape; AI-curve judges the reduce phase by medians of
+;; ten windows at each end and AP-1 the catch-up phase by an absolute bound
+;; (their comments say why). The curve's stderr is also stamped line
 ;; by line as it arrives, so each window's wall time is printed beside the sum
 ;; of its phases (what no phase timed), and both files are kept under the test
 ;; root when the import completes and the root is removed.
@@ -292,14 +294,41 @@
                              series))
               (list 'ok (map (lambda (k) (* 100 (+ k 1))) (iota 70)) #t))
         ;; AI-CURVE: admission judges only what an arrival can change, so the
-        ;; reduce phase per window stops growing with the request: at 7000
-        ;; intents within 1.5 times its value at 1000 (it grew 7.46 times while
-        ;; every arrival judged the whole request).
-        (want "AI-curve the reduce phase per window at 7000 intents is within 1.5 times its value at 1000"
-              (let ((a (phase-us 1000 'reduce)) (c (phase-us 7000 'reduce)))
-                (list (and (integer? a) (integer? c) (> a 0) (<= (* 2 c) (* 3 a))) a c))
-              (let ((a (phase-us 1000 'reduce)) (c (phase-us 7000 'reduce)))
-                (list #t a c)))
+        ;; reduce phase per window stops growing with the request: at the
+        ;; high end within 1.5 times its value at the low end (it grew 7.46
+        ;; times while every arrival judged the whole request).
+        ;; EACH END IS THE MEDIAN OF TEN WINDOWS, the low end the windows
+        ;; ending 500 to 1400 and the high end those ending 6100 to 7000. One
+        ;; window, and the median of five, read apart from run to run by more
+        ;; than the margin between the growth and the line, and neighbouring
+        ;; windows run high or low together, so five is not enough. The price
+        ;; is small beside the growth the row is for: the low end's middle is
+        ;; the window ending 950, not 1000, and the high end's 6550, not 7000.
+        ;; The row prints what it took; the one-window and five-window ratios
+        ;; and the ten-window medians at 2000 and 4000 are printed, not judged.
+        (let* ((ends (lambda (last k) (map (lambda (i) (- last (* 100 i))) (reverse (iota k)))))
+               (median (lambda (xs)
+                         (let ((v (list-sort < xs)) (m (quotient (length xs) 2)))
+                           (if (odd? (length xs))
+                               (list-ref v m)
+                               (/ (+ (list-ref v (- m 1)) (list-ref v m)) 2)))))
+               (median-of (lambda (ns)
+                            (let ((vs (map (lambda (n) (phase-us n 'reduce)) ns)))
+                              (and (for-all integer? vs) (median vs)))))
+               (ratio (lambda (a c) (if (and a c (> a 0)) (exact->inexact (/ c a)) 'n/a)))
+               (show (lambda (x) (if x (exact->inexact x) 'n/a)))
+               (low (median-of (ends 1400 10)))
+               (high (median-of (ends 7000 10))))
+          (printf "AI-curve: reduce, median of the windows ending 500-1400 ~a us, of those ending 6100-7000 ~a us, ratio ~a~%"
+                  (show low) (show high) (ratio low high))
+          (printf "AI-curve reading, not judged: one window 1000 ~a 7000 ~a ratio ~a; median of five, ending 600-1000 ~a and 6600-7000 ~a, ratio ~a; median of ten at 2000 (1500-2400) ~a and at 4000 (3500-4400) ~a~%"
+                  (phase-us 1000 'reduce) (phase-us 7000 'reduce) (ratio (phase-us 1000 'reduce) (phase-us 7000 'reduce))
+                  (show (median-of (ends 1000 5))) (show (median-of (ends 7000 5)))
+                  (ratio (median-of (ends 1000 5)) (median-of (ends 7000 5)))
+                  (show (median-of (ends 2400 10))) (show (median-of (ends 4400 10))))
+          (want "AI-curve the reduce phase per window, the median of the ten windows ending 6100-7000, is within 1.5 times the median of the ten ending 500-1400"
+                (list (and low high (> low 0) (<= (* 2 high) (* 3 low))) low high)
+                (list #t low high)))
         ;; AP-1: the append keeps its own writer's prefix, so its catch-up
         ;; is a stat and a listing, not a read of the log that grows with it.
         ;; Before: 2248172 to 5548011 us per window from 1000 to 7000. The
