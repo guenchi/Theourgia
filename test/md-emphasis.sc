@@ -33,8 +33,9 @@
 ;;   ME-2  the parse is unchanged: a set of emphasis shapes parses to the
 ;;         blocks it parsed to before the wrappers (literals, read on 08f5c95)
 ;;   ME-3  the same over every text of up to five characters from
-;;         "*_a \`", by a digest of the printed parses (read on 08f5c95); on
-;;         a difference it names the first chunk of 1000 that differs
+;;         "*_a \`", by a digest of the printed parses (re-read when a
+;;         backtick run became maximal); on a difference it names the first
+;;         chunk of 1000 that differs
 ;;   ME-3c CONTROL: the kept chunk digests agree with this tree's parses
 ;;   ME-4  the cost by count (inline-parse's VISIT, find-delim's reads): for
 ;;         N "*a ", "**a ", "_a " and "__a ", the reads at 400 within 2.5
@@ -280,24 +281,26 @@
         ((para (span 0 3) "a*"))))
 
 ;; THE SECOND, KEPT FORM: one digest per chunk of 1000 texts in the generator's
-;; order (read on 08f5c95). When the whole digest differs, the row names the
-;; first chunk whose digest differs, that chunk's first index, and its first
-;; text with that text's parse; #f when every chunk agrees.
+;; order, read when a backtick run became maximal (the texts holding an
+;; unclosed run of two or more backticks no longer parse as on 08f5c95).
+;; When the whole digest differs, the row names the first chunk whose digest
+;; differs, that chunk's first index, and its first text with that text's
+;; parse; #f when every chunk agrees.
 (define chunk-size 1000)
-(define chunk-digests-08f5c95
+(define chunk-digests
   '("6bc352bd4a1b55375a202e34eea5cab6908a6759a0705d9bd0e539ed3e7bbe6c"
-    "86a41883947b6146e46bc6f7b06b80955e3f959ed2fa642ae6ba59ff58bd8e4f"
-    "ea9927d430826cd5fa992e0cc2a8bd1d33e72f2cad55b5408f3092f51db6ba59"
+    "08ebea7940fa8a6ae547af8320aefde5c0507b32d4f60e58bc0a6ea9fda18bc9"
+    "c981a336043282856c0392f47bb36a6c6006e1104eb7bb92e27ca198666463b8"
     "3ead726e26a342b6292d6918f8fb4888565e6bff0dd49bf3f7584acb543f7b4e"
-    "854e4d3082c55fba709e7fcd35533bc56618177b66e196781f5656c74bea5b51"
-    "d7ca25899eddf7bff058febae39eb7aa05ad77e5c5600f190491663df625aa79"
-    "c702bdf32e01a278a4d316612d42c0b01584aeb8f45375b634f54a50c288522d"
+    "ff34b24166a6d92b2f5e8fc3d6654a21c6e0d4413b4c61d4536253ecb916033f"
+    "def471f5cacbb9f7d2188effd39123f1dc20dab771a8fd888a413ddbefe2312e"
+    "0b54a562872c0febe7b6551729908dfc10ba82d99940c3ae49c0cd869c06ceb1"
     "11c1fd50b58604d78772503e41ca1eee0a32da82174b7966618b1e73a81a8c56"
     "7d21bf4e7633a7b7f98500c03736bdef2e0d135187b28688e1e11d7500213394"
-    "5eea4f8fa78e716ad2090a537f67438de37a061c4fff679f0efbbb1445eace71"))
+    "53edc3d40a9fe01b44d616d0d91a7b29e24a2fe20e50beff02cf32c76e298590"))
 (define (digest-of parses) (bytevector->hex (sha256 (string->utf8 (format "~s" parses)))))
 (define (first-differing-chunk parses)
-  (let loop ((k 0) (rest parses) (texts small-set) (kept chunk-digests-08f5c95))
+  (let loop ((k 0) (rest parses) (texts small-set) (kept chunk-digests))
     (cond ((null? rest) #f)
           (else
             (let* ((m (min chunk-size (length rest)))
@@ -306,14 +309,14 @@
                   (loop (+ k 1) (list-tail rest m) (list-tail texts m) (if (pair? kept) (cdr kept) '()))
                   (list 'chunk k 'first-index (* k chunk-size) 'text (car texts) 'parse (car chunk))))))))
 (define small-parses (map parse small-set))
-(want "ME-3 every text of up to five characters from \"*_a \\`\" parses as it did on 08f5c95 (count and digest of the printed parses; on a difference, the first chunk that differs)"
+(want "ME-3 every text of up to five characters from \"*_a \\`\" parses as recorded when a backtick run became maximal (count and digest of the printed parses; on a difference, the first chunk that differs)"
       (let ((d (digest-of small-parses)))
         (list (length small-set) d
-              (and (not (equal? d "09336949fdf950e3c0b88cdb07f6f22a36ea16def1e962824efad098baac2639"))
+              (and (not (equal? d "01b88b36619521cd3ba6f973d692e28438897609f3377beb401e6b673cf7404c"))
                    (first-differing-chunk small-parses))))
-      '(9330 "09336949fdf950e3c0b88cdb07f6f22a36ea16def1e962824efad098baac2639" #f))
+      '(9330 "01b88b36619521cd3ba6f973d692e28438897609f3377beb401e6b673cf7404c" #f))
 (want "ME-3c CONTROL: the kept chunk digests are the parses' own: 10 of them, and no chunk differs"
-      (list (length chunk-digests-08f5c95) (first-differing-chunk small-parses))
+      (list (length chunk-digests) (first-differing-chunk small-parses))
       '(10 #f))
 
 (define (rep n s) (apply string-append (make-list n s)))

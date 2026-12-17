@@ -637,10 +637,18 @@
   ;; costs a search to the end of its own. So is each emphasis closer, each
   ;; of emphasis-chars with a run of one and of two, asked from each opener
   ;; of its kind. The wrappers are made once per call whatever the text
-  ;; holds. VISIT, when given, is find-close's, find-delim's and delim-at?'s
-  ;; (inline-parse).
+  ;; holds. A code span's closer is sought only when backtick-runs says one
+  ;; exists, and that table is made once per call, at the first backtick.
+  ;; VISIT, when given, is find-close's, find-delim's, delim-at?'s,
+  ;; find-run's and backtick-runs', and it sees every character a code
+  ;; span's opener is counted from (inline-parse).
   (define (parse-inline text bytes base . visit)
     (let* ((n (string-length text))
+           (seen (lambda (j) (when (pair? visit) ((car visit) j))))
+           (tick-runs (let ((t #f))
+                        (lambda ()
+                          (unless t (set! t (apply backtick-runs text visit)))
+                          t)))
            (next-refs-close (remembered-search (lambda (from) (apply find-close text from "]]" visit))))
            (next-link-close (remembered-search (lambda (from) (apply find-close text from "]" visit))))
            (closer (lambda (c k) (remembered-search (lambda (from) (apply find-delim text from c k visit)))))
@@ -677,17 +685,29 @@
                                     (list 'span (vector-ref bytes (+ base i))
                                           (+ (vector-ref bytes (+ base close 1)) 1)))
                               (flush))))))
-          ;; inline code: a backtick run closed by an equal run
+          ;; A CODE SPAN. The opener is the backticks from I to the right, as
+          ;; many as there are; the scan stands inside a raw run only right
+          ;; after an escaped backtick, which is text and not part of it. The
+          ;; closer is the next raw maximal run of exactly the opener's length
+          ;; (find-run: a backslash is not read there), and the content is the
+          ;; raw text between the two, unchanged. With no closer the WHOLE
+          ;; opener is text and the scan goes on after it: a run is never
+          ;; entered again at its second backtick. The closer is sought only
+          ;; when the last raw run of the opener's length begins at or after
+          ;; the opener's end, so a search that cannot succeed is not made.
           ((char=? (string-ref text i) #\`)
            (let* ((run (let count ((j i) (k 0))
-                         (if (and (< j n) (char=? (string-ref text j) #\`))
+                         (if (and (< j n) (begin (seen j) (char=? (string-ref text j) #\`)))
                              (count (+ j 1) (+ k 1))
                              k)))
-                  (close (find-run text (+ i run) #\` run)))
+                  (close (and (>= (vector-ref (tick-runs) run) (+ i run))
+                              (apply find-run text (+ i run) #\` run visit))))
              (if close
                  (loop (+ close run) '()
                        (cons (list 'code (substring text (+ i run) close)) (flush)))
-                 (loop (+ i 1) (cons (string-ref text i) plain) out))))
+                 (loop (+ i run)
+                       (let lit ((k run) (p plain)) (if (= k 0) p (lit (- k 1) (cons #\` p))))
+                       out))))
           ;; strong before emphasis: ** and __ are two characters
           ((and (apply delim-at? text i 2 visit) ((next-delim (string-ref text i) 2) (+ i 2)))
            => (lambda (close)
@@ -819,10 +839,11 @@
               a)))))
 
   ;; ONE STRING'S INLINE PARSE, for the rows that count the closers' reads
-  ;; (md-brackets, md-emphasis): TEXT parsed as a paragraph's joined lines
-  ;; are, its character map the string's own UTF-8 offsets, and VISIT, when
-  ;; given, called with every index find-close, find-delim and delim-at?
-  ;; read.
+  ;; (md-brackets, md-emphasis, md-code-span): TEXT parsed as a paragraph's
+  ;; joined lines are, its character map the string's own UTF-8 offsets, and
+  ;; VISIT, when given, called with every index find-close, find-delim,
+  ;; delim-at?, find-run and backtick-runs read, and with every index a code
+  ;; span's opener is counted from.
   ;; md->blocks never passes it.
   (define (inline-parse text . visit)
     (let ((n (string-length text)))
@@ -831,18 +852,45 @@
             (apply parse-inline text (list->vector (reverse out)) 0 visit)
             (offsets (+ k 1) (+ b (char-width (string-ref text k))) (cons b out))))))
 
-  (define (find-run text from c k)
+  ;; -> the index where the next raw maximal run of exactly K of C begins at
+  ;; or after FROM in TEXT, else #f; a run of another length is skipped
+  ;; whole. VISIT, when given, is called with the index of every character
+  ;; read (inline-parse).
+  (define (find-run text from c k . visit)
     (let ((n (string-length text)))
+      (define (at j)
+        (when (pair? visit) ((car visit) j))
+        (string-ref text j))
       (let loop ((i from))
         (cond
           ((>= i n) #f)
-          ((char=? (string-ref text i) c)
+          ((char=? (at i) c)
            (let ((run (let count ((j i) (m 0))
-                        (if (and (< j n) (char=? (string-ref text j) c))
+                        (if (and (< j n) (char=? (at j) c))
                             (count (+ j 1) (+ m 1))
                             m))))
              (if (= run k) i (loop (+ i run)))))
           (else (loop (+ i 1)))))))
+
+  ;; -> a vector from a run length (0 to TEXT's length) to the index where the
+  ;; LAST raw maximal run of that many backticks begins in TEXT, -1 for none.
+  ;; One pass reads every character once and takes no backslash as an
+  ;; escape, so its runs are the runs find-run reads; an opener of length R
+  ;; at I therefore has a closer exactly when the entry for R is at or after
+  ;; I + R. VISIT, when given, is called with the index of every character
+  ;; read (inline-parse).
+  (define (backtick-runs text . visit)
+    (let* ((n (string-length text)) (last (make-vector (+ n 1) -1)))
+      (let loop ((i 0) (start #f))
+        (cond
+          ((>= i n)
+           (when start (vector-set! last (- n start) start))
+           last)
+          ((begin (when (pair? visit) ((car visit) i)) (char=? (string-ref text i) #\`))
+           (loop (+ i 1) (or start i)))
+          (else
+           (when start (vector-set! last (- i start) start))
+           (loop (+ i 1) #f))))))
 
   ;; A LINK'S TAIL IS READ BY COMMONMARK'S GRAMMAR (F453): after the "(",
   ;; optional whitespace, a destination, optionally whitespace and a title,

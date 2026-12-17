@@ -393,7 +393,12 @@ whose parentheses balance, at most 32 deep), then, after a space, an optional
 title in `"..."`, `'...'` or `(...)`. Its href is the raw text between the
 parentheses, title and escapes included. Where the grammar fails there is no
 link: a bracket followed by a parenthesised phrase with spaces, `[x](a
-phrase)`, is text.
+phrase)`, is text. A code span opens at a run of backticks, the whole run, and
+closes at the next run of exactly as many; its text is what lies between, kept
+as it is, a backslash included. A run with no such closer is text, every
+backtick of it, and the text after it is read on. A backslash before a
+backtick makes that one backtick text, and the backticks after it may open a
+span.
 
 **Spans.** Every block node and every reference carries one `(span <start>
 <end>)`: half-open byte offsets into the UTF-8 encoding of the block's `src`,

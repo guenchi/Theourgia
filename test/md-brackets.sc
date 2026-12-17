@@ -28,8 +28,9 @@
 ;;   MB-2  the parse is unchanged: a set of bracket shapes parses to the
 ;;         blocks it parsed to before the wrapper (literals, read on 08f5c95)
 ;;   MB-3  the same over every text of up to five characters from
-;;         "[]()`\a ", by a digest of the printed parses (read on 08f5c95);
-;;         on a difference it names the first chunk of 1000 that differs
+;;         "[]()`\a ", by a digest of the printed parses (re-read when a
+;;         backtick run became maximal); on a difference it names the first
+;;         chunk of 1000 that differs
 ;;   MB-3c CONTROL: the kept chunk digests agree with this tree's parses
 ;;   MB-4  the cost by count (inline-parse's VISIT, find-close's reads): for
 ;;         N `[` contiguous or as "[a ", with no `]` or one, the reads at
@@ -194,35 +195,37 @@
         ((para (span 0 3) "[a") (para (span 4 9) "](u)"))))
 
 ;; THE SECOND, KEPT FORM: one digest per chunk of 1000 texts in the generator's
-;; order (read on 08f5c95). When the whole digest differs, the row names the
-;; first chunk whose digest differs, that chunk's first index, and that text
-;; with its parse; #f when every chunk agrees.
+;; order, read when a backtick run became maximal (the texts holding an
+;; unclosed run of two or more backticks no longer parse as on 08f5c95).
+;; When the whole digest differs, the row names the first chunk whose digest
+;; differs, that chunk's first index, and that text with its parse; #f when
+;; every chunk agrees.
 (define chunk-size 1000)
-(define chunk-digests-08f5c95
+(define chunk-digests
   '("05f1602b23b9e21ff1552812a01dd2bf1400e35f2cfc2c90945a2deb24d997d1"
     "27c2c56007fe6cd85ba5f36a5b4f099709e4571c09107317afc0f047d26c842c"
-    "18bb593d7358ed8acd2884556a0f44e9fbab95a99ed17142fa8a6383ae0c3cc5"
+    "afff52a59c7c1e70418fec8ea74763e6134c5e8fb2d489a87fd561bec34305b8"
     "95181e0b6b5d3477534f552dee9a14b9abc4fc572cc01dd1a81a76f35ff12d89"
     "fe5620a28c0e0dc1ef0dac459cc962674e4f34a4283ab0dc4c1bb6365fae4bb1"
     "bd98f445ef49ed2ad5eb3777f5ff086df2ba2017c6b8b9835edc1b726207ee1d"
-    "c0df72812c3ddec4bd8d76010dcac67250f0c4113d88c09378e000c14f6f87c7"
-    "0782ed2000ea84c07720e1f8f60207a6b1d4d7fc94b2849f780c81fb9eae1654"
+    "1baec85c0912edd349f46335bfe885358d0df5a78771daeb639895000cc60daa"
+    "a5cfaefd513df7d2fb87f01ab4edd26ec8660a1c6cfe14076c169434a22453f0"
     "9f86a6d46eb7a7c02d3dbfe19fa08f772713e2ac8fa4b2d7ef6329121e0c1cc6"
     "917415d807a131ada195f3c8f8fc9eab523203806f875da18019886854e91eb0"
     "39583f8605826bbd03ca4b9f2484aa5a1cce05d2b10531fe230a5ee0db20fd0f"
-    "bd9fce1a46c2b7400d7b031e302679942f3b27f4173df13412502c26ca2f5170"
+    "7e8e6b094adb38b2461241c4895b5810b2ea39720028e490cada4f6286948f9a"
     "f9e3e87d77101d4a5441fe50596e4f6eaf4c61ed10bb17b082ed58c72f241321"
     "156d2ad088501b30364694b683bf47954612559db9cf1df601e1ebc74b7c27c0"
     "cce9ae9ac79cfb74454ef353b195aa18810f689028e9adb1b63b49a73ee96050"
-    "8140e886e1c6e10665ef735118777a52c050e2bcaea5d8e87004ce318adc32a2"
+    "1864be1029f20500ce6efff04c83b9f9edeb7424058620989eca04b2a05cda42"
     "a4b7a5c96fe15cee6d7116d6c81ed09dea56cfad4e6409f8e23f06d0b64bd3af"
     "fa1e5998b6d1896a9344262a43a272d5489030504a596e26540313420de7c4bc"
     "a116e8a434bbede852d68c90322a268dee9d1ec252621c1cffc6f5956024561e"
-    "5c780ac539774664a5f01a26b31cd9b010e59f0af6317b9ab7f8f0bfd35b5cd5"
+    "3ff498ba8545a4fc3614d0ff3e30137e3d1d0492a1f050faa98d8b33d2181917"
     "90bdd68d3ccb02ce5be542049cd76c4dcb95013db6eac87fe5eb93238b7515b4"
     "34592a3cd899a301af8d6abca8c9a7ad02efe5dd251c160c1556aacfa3459045"
     "e8aac058c298273a640ba1f2d901a5455350ac55383955548f3be97011850704"
-    "9609941b29beb20e1badf96f3992ba07692db5fff9f795c9840961342a3eb8eb"
+    "8e7fc7c7787466097f944a493c611ed53e9d5902ba0b2145e2915f7a42d84d1e"
     "074c203823e184d5a6652bcb41a34e150e4a87d5fa682412a14e8a4219e6a3b1"
     "a877ecf65d1ae819156e43ca48e568b68a4726f37d6f7d22f872a0e54b473aad"
     "cf5f9cfe9ac4e88be596d5845d115265f47b95684c7b2bb060fcdc73aebd5cf0"
@@ -230,16 +233,16 @@
     "24c611c77be0ebb932b0162899e57bedd08d7fc3055a2665dfa32679bfdcebca"
     "520e47d58c55d8a07f251ed68d1a0b322620330f86bc08fb724bfe6f80c2a43a"
     "1bdf83f3a31383586dcc52d9f6f0dec13e8a145b49c89d8fee25e8b8f5d8f3d6"
-    "4ffb84310787e19da5cbc24278f63c5b7c596e9e748e0173190f46a8b2b8731c"
+    "fffdea53bf2aa4fcf65bab457beb7542a6f12745d7daec734ddc6ede776c9b73"
     "795c1d7de0145461a9dca2b3b4edd28d71d001b969d9eb2a1f6de8a5f1b101c8"
     "5773c0ae35d5ea62dd3c4faa1c4e20c04d5866d45a7ce8f7ee931bafa65051c7"
     "2f914e68c0eef99d998b8c33fba87b7789290a02e783baf9bedcf3e9693b6dd5"
-    "d83c623974ed90f305219ba6ab9e5553431f10d15a68fafa6257db39efe1fc33"
+    "2ca6841e98aa3275dc977a31b53e5166156e39fe540716db337ca42b9415f440"
     "e3bc4c2c9d1dc64f6a1eace301fd39bfdcff5956dd9313fd2ac9706188aef580"
     "a3c36272e0ebb84e23fff36664c0880e27d7183c0e00533a78d63915fe302a62"))
 (define (digest-of parses) (bytevector->hex (sha256 (string->utf8 (format "~s" parses)))))
 (define (first-differing-chunk parses)
-  (let loop ((k 0) (rest parses) (texts small-set) (kept chunk-digests-08f5c95))
+  (let loop ((k 0) (rest parses) (texts small-set) (kept chunk-digests))
     (cond ((null? rest) #f)
           (else
             (let* ((m (min chunk-size (length rest)))
@@ -248,14 +251,14 @@
                   (loop (+ k 1) (list-tail rest m) (list-tail texts m) (if (pair? kept) (cdr kept) '()))
                   (list 'chunk k 'first-index (* k chunk-size) 'text (car texts) 'parse (car chunk))))))))
 (define small-parses (map parse small-set))
-(want "MB-3 every text of up to five characters from \"[]()`\\a \" parses as it did on 08f5c95 (count and digest of the printed parses; on a difference, the first chunk that differs)"
+(want "MB-3 every text of up to five characters from \"[]()`\\a \" parses as recorded when a backtick run became maximal (count and digest of the printed parses; on a difference, the first chunk that differs)"
       (let ((d (digest-of small-parses)))
         (list (length small-set) d
-              (and (not (equal? d "59d8e0ad964fa2775c868331c02b5b0d41ccbf8a1229512b0a935c420519c03d"))
+              (and (not (equal? d "28a1e6cd50d9cb26fb8dea28ace57cb0e02f9e6f42854f9dd962b2ad1e71815f"))
                    (first-differing-chunk small-parses))))
-      '(37448 "59d8e0ad964fa2775c868331c02b5b0d41ccbf8a1229512b0a935c420519c03d" #f))
+      '(37448 "28a1e6cd50d9cb26fb8dea28ace57cb0e02f9e6f42854f9dd962b2ad1e71815f" #f))
 (want "MB-3c CONTROL: the kept chunk digests are the parses' own: 38 of them, and no chunk differs"
-      (list (length chunk-digests-08f5c95) (first-differing-chunk small-parses))
+      (list (length chunk-digests) (first-differing-chunk small-parses))
       '(38 #f))
 
 (define (rep n s) (apply string-append (make-list n s)))
