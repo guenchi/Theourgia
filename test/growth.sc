@@ -19,11 +19,15 @@
 ;; other (files and blocks), and on each the verbs a client meets.
 ;;
 ;;   GR-0  the stores: files and blocks, the second twice the first
-;;   GR-1  each verb's user CPU on the larger store, its cost on an empty store
+;;   GR-1  each verb's CPU time on the larger store, its cost on an empty store
 ;;         taken off, is under 2.6 times the same on the smaller: a linear verb
 ;;         reads about 2, one that asks a whole-store question per file about 4.
 ;;         The arms are interleaved and each is read by its smallest of three,
 ;;         so a load that moves meanwhile falls on both. Wall time is not used.
+;;         EACH READING IS R QUESTIONS, the same R for the three arms: R doubles
+;;         from 1 until one reading of the smaller store is at least 200 ms
+;;         (64 at most, and a line says so), so the smaller reading is well
+;;         above the clock's step. The row prints R and all nine readings.
 ;;         log lists every entry, each asked whether it was applied (F447).
 ;;         read's block id is found before the timing (it was once found inside
 ;;         it, by an outline, and read measured outline). UNDER THE
@@ -200,17 +204,33 @@
   (want "GR-0b log answers one entry per applied record on the small and large stores"
         (map (lambda (c) (equal? (car c) (cadr c))) counts)
         '(#t #t)))
-(define (cpu-of thunk)
+;; -> the CPU time of R runs of THUNK, after a collection: Chez's
+;; (cpu-time), the process's CPU time in milliseconds; whether it counts
+;; system time beside user time is not read here
+(define (cpu-of r thunk)
   (collect)
-  (let ((t0 (cpu-time))) (thunk) (- (cpu-time) t0)))
-;; -> (empty small large): each arm's smallest of three, interleaved
-(define (readings run)
+  (let ((t0 (cpu-time)))
+    (do ((i 0 (+ i 1))) ((= i r)) (thunk))
+    (- (cpu-time) t0)))
+;; -> R for RUN: the least of 1, 2, 4, ... 64 whose one reading of the smaller
+;; store is at least 200 ms; 64 with a printed line when none is
+(define (repeats name run)
+  (let loop ((r 1))
+    (cond ((>= (cpu-of r (lambda () (run small))) 200) r)
+          ((>= r 64)
+           (printf "GR-1 ~a: R capped at 64, the smaller store's reading still under 200 ms\n" name)
+           64)
+          (else (loop (* r 2))))))
+;; -> ((empty small large) (each arm's three readings, in order)): each arm's
+;; smallest of three, interleaved, each reading R questions
+(define (readings run r)
   (let loop ((k 0) (e '()) (s '()) (l '()))
     (if (= k 3)
-        (list (apply min e) (apply min s) (apply min l))
-        (let* ((ee (cpu-of (lambda () (run empty))))
-               (ss (cpu-of (lambda () (run small))))
-               (ll (cpu-of (lambda () (run large)))))
+        (list (list (apply min e) (apply min s) (apply min l))
+              (list (reverse e) (reverse s) (reverse l)))
+        (let* ((ee (cpu-of r (lambda () (run empty))))
+               (ss (cpu-of r (lambda () (run small))))
+               (ll (cpu-of r (lambda () (run large)))))
           (loop (+ k 1) (cons ee e) (cons ss s) (cons ll l))))))
 ;; the verbs whose checks cost what the code they replaced cost: under the
 ;; switch their row reads not-judged, so the fixture runs the same rows either
@@ -219,13 +239,16 @@
 (define switched? (degeneracy-active))
 (for-each
   (lambda (v)
-    (let* ((r (readings (cdr v)))
+    (let* ((reps (repeats (car v) (cdr v)))
+           (taken (readings (cdr v) reps))
+           (r (car taken))
            (small-ms (max 1 (- (cadr r) (car r))))
            (large-ms (max 1 (- (caddr r) (car r))))
            (ratio (/ (inexact large-ms) small-ms)))
       (define judged? (not (and switched? (memq (car v) checked-verbs))))
-      (printf "~a ~a: cpu ms empty ~a small ~a large ~a, ratio ~,2f\n"
-              (if judged? "GR-1" "GR-1 reading (not judged)") (car v) (car r) (cadr r) (caddr r) ratio)
+      (printf "~a ~a: R ~a, cpu ms empty ~a small ~a large ~a, ratio ~,2f; the nine readings ~s\n"
+              (if judged? "GR-1" "GR-1 reading (not judged)") (car v) reps (car r) (cadr r) (caddr r) ratio
+              (cadr taken))
       (want (format "GR-1 ~a on twice the store costs under 2.6 times, its empty-store cost taken off (under the switch, for export-code, changed-files and outline: not judged)" (car v))
             (if judged? (< ratio 2.6) 'not-judged)
             (if judged? #t 'not-judged))))
