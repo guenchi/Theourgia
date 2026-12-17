@@ -133,7 +133,9 @@
   ;; links-rev -- list of (from rel to event-id), NEWEST FIRST (one cons per
   ;;              link); links-forward the oldest-first list, cached (see
   ;;              reduction-links); links-out and links-in the same links by
-  ;;              their from and their to, each newest first
+  ;;              their from and their to, each newest first; links-removed
+  ;;              the links an unlink removed that links-rev still holds, a
+  ;;              table by the link itself (see links-drop-removed!)
   ;; tags     -- alist of name to list of (cut . event-id)
   ;; pasts    -- alist of event-id to that event's causal past, newest first;
   ;;             pasts-index is the same by event-id
@@ -186,7 +188,8 @@
             ;; the links, kept beside links-rev (see reduction-links)
             (mutable links-forward)
             (mutable links-out)
-            (mutable links-in)))
+            (mutable links-in)
+            (mutable links-removed)))
 
   ;; THE BLOCKS IN CREATION ORDER, as every enumeration that observes order
   ;; reads them (state->rows, state-block-ids, reduction-facts, the channel
@@ -210,20 +213,37 @@
   ;; links are found by id through links-out (by from) and links-in (by
   ;; to), so a read of one block does not walk every link the store holds,
   ;; and making a link is one cons, not a copy of the list. Each call is
-  ;; counted as examined, every link in the list.
+  ;; counted as examined, every link in the list. links-rev is made true
+  ;; (links-drop-removed!) before it is reversed.
   (define (reduction-links r)
     (let ((links (or (reduction-links-forward r)
-                     (let ((forward (reverse (reduction-links-rev r))))
-                       (reduction-links-forward-set! r forward)
-                       forward))))
+                     (begin
+                       (links-drop-removed! r)
+                       (let ((forward (reverse (reduction-links-rev r))))
+                         (reduction-links-forward-set! r forward)
+                         forward)))))
       (examined! (length links))
       links))
+  ;; THE ONE PROCEDURE THAT MAKES links-rev TRUE. An unlink does not walk
+  ;; the whole list: it records each link it removes in links-removed (the
+  ;; same object links-rev, links-out and links-in hold, so a table by eq
+  ;; finds it), and this one pass drops the recorded links from links-rev
+  ;; and empties the table. It is an enumeration of the whole list, counted
+  ;; as examined, every link it walks. links-reset! makes the list anew and
+  ;; empties the table, and reduce-clone copies it.
+  (define (links-drop-removed! r)
+    (let ((removed (reduction-links-removed r)))
+      (unless (zero? (hashtable-size removed))
+        (examined! (length (reduction-links-rev r)))
+        (reduction-links-rev-set! r (remp (lambda (l) (hashtable-contains? removed l)) (reduction-links-rev r)))
+        (hashtable-clear! removed))))
   (define (make-links-index) (make-hashtable equal-hash equal?))
   (define (links-reset! r)
     (reduction-links-rev-set! r '())
     (reduction-links-forward-set! r '())
     (reduction-links-out-set! r (make-links-index))
-    (reduction-links-in-set! r (make-links-index)))
+    (reduction-links-in-set! r (make-links-index))
+    (reduction-links-removed-set! r (make-eq-hashtable)))
   (define (link-add! r l)
     (reduction-links-rev-set! r (cons l (reduction-links-rev r)))
     (reduction-links-forward-set! r #f)
@@ -767,7 +787,7 @@
     (make-reduction '() '() '() '() '() (make-pending-queue) '() (empty-notes) '() (make-admission) (make-consumption) (make-decls-table) (make-decls-table) (make-decls-table) #f
                     (make-block-index) '() (make-pasts-index)
                     (make-empty-structure) #f #f
-                    '() (make-links-index) (make-links-index)))
+                    '() (make-links-index) (make-links-index) (make-eq-hashtable)))
 
   ;; A COMPLETE COPY OF A REDUCTION, for a rehearsal of a write: every
   ;; container a reduction changes in place is copied -- the blocks' records,
@@ -803,10 +823,14 @@
                       ;; a copy of a working view is one too
                       (reduction-overlay? r)
                       (reduction-view-facts r)
-                      ;; the link lists are shared, the tables by id copied
+                      ;; the link lists are shared, the tables by id copied;
+                      ;; the removed links are copied: the copy holds the
+                      ;; same list, and a pass on either side empties its
+                      ;; own table only
                       (reduction-links-forward r)
                       (hashtable-copy (reduction-links-out r) #t)
-                      (hashtable-copy (reduction-links-in r) #t))))
+                      (hashtable-copy (reduction-links-in r) #t)
+                      (hashtable-copy (reduction-links-removed r) #t))))
 
   (define (consumption-copy c)
     (let ((by-plan (hashtable-copy (consumption-by-plan c) #t)))
@@ -2076,15 +2100,24 @@
     (link-add! r (list (car args) (cadr args) (caddr args) event-id)))
 
   ;; THE LINKS AN UNLINK REMOVES ARE ALL LINKS FROM ITS FROM: when none
-  ;; goes, nothing is rebuilt.
+  ;; goes, nothing is rebuilt. They leave links-out of FROM and links-in of
+  ;; TO here, two walks bounded by those two blocks' own links, counted as
+  ;; examined. The whole list is not walked: each removed link is recorded
+  ;; in links-removed, and the next enumeration drops it
+  ;; (links-drop-removed!).
   (define (do-unlink! r event-id past args)
     (let* ((from (car args)) (rel (cadr args)) (to (caddr args))
            (gone? (lambda (l)
                     (and (equal? (car l) from) (eq? (cadr l) rel) (equal? (caddr l) to)
-                         (past-covers? past (car (cadddr l)) (cdr (cadddr l)))))))
-      (when (exists gone? (hashtable-ref (reduction-links-out r) from '()))
-        (reduction-links-rev-set! r (remp gone? (reduction-links-rev r)))
+                         (past-covers? past (car (cadddr l)) (cdr (cadddr l))))))
+           (out (hashtable-ref (reduction-links-out r) from '()))
+           (gone (filter gone? out)))
+      (examined! (length out))
+      (unless (null? gone)
+        (let ((removed (reduction-links-removed r)))
+          (for-each (lambda (l) (hashtable-set! removed l #t)) gone))
         (reduction-links-forward-set! r #f)
+        (examined! (+ (length out) (length (hashtable-ref (reduction-links-in r) to '()))))
         (hashtable-update! (reduction-links-out r) from (lambda (ls) (remp gone? ls)) '())
         (hashtable-update! (reduction-links-in r) to (lambda (ls) (remp gone? ls)) '()))))
 

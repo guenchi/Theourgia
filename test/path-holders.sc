@@ -37,6 +37,27 @@
 ;;         read by id, equal what the whole link list gives, after links,
 ;;         unlinks, a snapshot's rows and a clone
 ;;
+;; AN UNLINK DOES NOT WALK EVERY LINK (reduce.sc do-unlink!,
+;; links-drop-removed!). It records the links it removes, and the next
+;; enumeration of the whole list drops them.
+;;   LI-2  equality with today's rule: generated sequences of links, unlinks
+;;         that remove, that remove nothing, and that do not see the link,
+;;         clones given different records on each side, a snapshot's rows
+;;         restored, and a rebuild forced by a reversal; at every point the
+;;         rows' links, the edges and the hash equal a model kept by a copy
+;;         of the old do-unlink! on a plain list, and by id equals the whole
+;;         list
+;;   LI-3  two unlinks and a link with no read between, then each reader
+;;         once: the links left in the order they were made
+;;   LI-4  a clone taken between an unlink and the next read, read after its
+;;         original, and the original read after an unlink on the clone
+;;   LI-5  the cost by count on a chain in one reduce: examined during N
+;;         unlinks, and during the first whole-list read after them, at 200,
+;;         400 and 800, each within 2.5 times per doubling; a hub's reading
+;;         printed and not judged
+;;   LI-6  exactly: a whole-list read, a link, and a second read examine the
+;;         list once, not the removed links' pass again
+;;
 ;; The walk and the whole list are written here, not taken from the library,
 ;; so the rows judge the library against a second reading.
 (import (chezscheme) (theourgia reduce))
@@ -366,6 +387,238 @@
       (list (links-agree? g-restored) (equal? (links-by-both g-restored) (links-by-both g))
             (links-agree? g-clone) (state-refs g g1) (state-refs g-clone g1))
       (list #t #t #t '() (list (cons g3 'relates))))
+
+(printf "== LI-2 to LI-6: an unlink records, the next enumeration drops ==\n")
+;; A SIDE is one reduction with the model the old rule keeps for it: the
+;; links newest first, and the last sequence number of each writer applied
+;; to it (a clone continues its original's numbers).
+(define (make-side r model seqs) (vector r model seqs))
+(define (side-r s) (vector-ref s 0))
+(define (side-model s) (vector-ref s 1))
+(define (side-seqs s) (vector-ref s 2))
+(define (side-copy s r) (vector r (side-model s) (side-seqs s)))
+(define (side-ap! s w payload deps)
+  (let* ((seq (+ 1 (cond ((assoc w (side-seqs s)) => cdr) (else 0))))
+         (a (reduce-apply! (side-r s) w seq deps payload)))
+    (unless (eq? a 'accepted) (error 'side-ap! "not accepted" w seq a))
+    (vector-set! s 2 (cons (cons w seq) (remp (lambda (e) (equal? (car e) w)) (side-seqs s))))
+    (cons w seq)))
+;; THE OLD RULE, on the plain list: an unlink removes every link with its
+;; from, rel and to whose event its past covers. The past is the library's
+;; (state-event-past); the covering test is written here.
+(define (old-unlink model from rel to past)
+  (remp (lambda (l)
+          (and (equal? (car l) from) (eq? (cadr l) rel) (equal? (caddr l) to)
+               (let ((e (assoc (car (cadddr l)) past))) (and e (>= (cdr e) (cdr (cadddr l)))))))
+        model))
+(define (side-link! s w from rel to)
+  (let ((ev (side-ap! s w (list 'link from rel to) '())))
+    (vector-set! s 1 (cons (list from rel to ev) (side-model s)))))
+;; -> how many links the old rule removed
+(define (side-unlink! s w from rel to deps)
+  (let* ((ev (side-ap! s w (list 'unlink from rel to) deps))
+         (past (state-event-past (side-r s) ev))
+         (before (side-model s)))
+    (unless past (error 'side-unlink! "no past for the unlink" ev))
+    (vector-set! s 1 (old-unlink before from rel to past))
+    (- (length before) (length (side-model s)))))
+;; the edges as state-edges groups them, from the model, oldest first
+(define (model-edges model)
+  (let loop ((ls (reverse model)) (order '()) (by '()))
+    (if (null? ls)
+        (map (lambda (e) (append e (reverse (cdr (assoc e by))))) (reverse order))
+        (let* ((l (car ls)) (e (list (car l) (cadr l) (caddr l))) (seen (assoc e by)))
+          (if seen
+              (loop (cdr ls) order (cons (cons e (cons (cadddr l) (cdr seen))) (remp (lambda (p) (equal? (car p) e)) by)))
+              (loop (cdr ls) (cons e order) (cons (list e (cadddr l)) by)))))))
+(define (row-links r) (map cadr (filter (lambda (row) (eq? (car row) 'link)) (state->rows r))))
+;; -> #f when every reader agrees, else what differs
+(define (side-differs s)
+  (let ((r (side-r s)) (m (side-model s)))
+    (cond ((not (equal? (row-links r) (reverse m))) (list 'rows (row-links r) 'model (reverse m)))
+          ((not (equal? (state-edges r) (model-edges m))) (list 'edges (state-edges r) 'model (model-edges m)))
+          ((not (eq? #t (links-agree? r))) (list 'by-id (links-agree? r)))
+          ((not (equal? (state-hash r) (state-hash (rows->state (state->rows r))))) (list 'hash))
+          (else #f))))
+(define (side-blocks! s w n)
+  (map (lambda (i)
+         (let ((ev (side-ap! s w (list 'put (list '(kind . file) '(mode . text)
+                                                  (cons 'path (format "k~a.py" i))
+                                                  '(parent . root) (cons 'ord i)))
+                             '())))
+           (block-id (car ev) (cdr ev))))
+       (iota n)))
+;; A REVERSAL FORCES rebuild-request-state! (consumption-index's CI-08): two
+;; records claiming one single identity, the second gating the first,
+;; already applied. -> whether both read plan-conflict, the rebuild's mark.
+(define (side-rebuild! s k)
+  (let ((a (string-append "kaa" (number->string (+ 10000 k))))
+        (b (string-append "kbb" (number->string (+ 10000 k))))
+        (identity (cons "other000" (string-append "k" (number->string k)))))
+    (for-each (lambda (w)
+                (reduce-apply! (side-r s) w 1 '()
+                               (list 'put (list (cons 'kind 'section) (cons 'title "s") '(parent . root) '(ord . 1)))
+                               (list "test" identity 'single "fp" #f (cons "other000" 0))))
+              (list a b))
+    (map (lambda (w) (let ((p (assoc (cons w 1) (reduce-gates (side-r s))))) (and p (cdr p)))) (list a b))))
+
+(define (lcg seed)
+  (let ((x seed))
+    (lambda (k)
+      (set! x (mod (+ (* x 1103515245) 12345) 2147483648))
+      (mod (quotient x 65536) k))))
+(define (pick rand ls) (list-ref ls (rand (length ls))))
+;; -> (#f <counts>) when every side agrees with its model at every point,
+;; else where it first differed. A GROUP is one or two records and, for a
+;; clone, a restore or a rebuild, that step too, with no read inside it; the
+;; readers are asked of every side after every group.
+(define (li2 seed groups)
+  (let* ((rand (lcg seed))
+         (s0 (make-side (reduce-empty) '() '()))
+         (ids (side-blocks! s0 "kg" 5))
+         (writers '("kg" "kh"))
+         (rels '(relates cites))
+         (sides (list s0))
+         (removed 0) (nothing 0) (not-seen 0) (clones 0) (restores 0) (rebuilds 0) (points 0) (bad-rebuild #f))
+    (define (random-triple) (list (pick rand ids) (pick rand rels) (pick rand ids)))
+    (define (unlink-one! s w triple deps)
+      (let ((n (side-unlink! s w (car triple) (cadr triple) (caddr triple) deps)))
+        (cond ((> n 0) (set! removed (+ removed 1)))
+              ((exists (lambda (l) (equal? (list-head l 3) triple)) (side-model s)) (set! not-seen (+ not-seen 1)))
+              (else (set! nothing (+ nothing 1))))))
+    (define (unlink-existing! s)
+      (if (null? (side-model s))
+          (let ((t (random-triple))) (side-link! s (pick rand writers) (car t) (cadr t) (caddr t)))
+          (let* ((w (pick rand writers))
+                 (other (if (string=? w "kg") "kh" "kg"))
+                 (seen (assoc other (side-seqs s)))
+                 (deps (if (and seen (= 0 (rand 3))) (list seen) '())))
+            (unlink-one! s w (list-head (pick rand (side-model s)) 3) deps))))
+    (let loop ((g 0))
+      (if (= g groups)
+          (list #f (list 'points points 'removed removed 'nothing nothing 'not-seen not-seen
+                         'clones clones 'restores restores 'rebuilds rebuilds 'bad-rebuild bad-rebuild))
+          (let* ((i (rand (length sides))) (s (list-ref sides i)) (op (rand 100)))
+            (cond
+              ((< op 40) (let ((t (random-triple))) (side-link! s (pick rand writers) (car t) (cadr t) (caddr t))))
+              ((< op 65) (unlink-existing! s))
+              ((< op 72) (unlink-one! s (pick rand writers) (random-triple) '()))
+              ((< op 80) (unlink-existing! s)
+                         (let ((t (random-triple))) (side-link! s (pick rand writers) (car t) (cadr t) (caddr t))))
+              ((and (< op 86) (< (length sides) 4))
+               (unlink-existing! s)
+               (set! sides (append sides (list (side-copy s (reduce-clone (side-r s))))))
+               (set! clones (+ clones 1)))
+              ((< op 92)
+               (unlink-existing! s)
+               (vector-set! s 0 (rows->state (state->rows (side-r s))))
+               (set! restores (+ restores 1)))
+              ;; A REBUILD FOLDS THE RECORDS AGAIN IN THE QUEUE'S ORDER (by writer,
+              ;; then sequence, as their premises allow), not in the order they
+              ;; arrived, so the links come back in another order. The set the old
+              ;; rule leaves does not depend on it: an unlink waits for the records
+              ;; its past covers in either order. The row compares the sets here,
+              ;; then takes the rebuilt order as the model's.
+              ((and (< op 95) (< rebuilds 3))
+               (unlink-existing! s)
+               (let ((marks (side-rebuild! s (+ (* seed 100) rebuilds)))
+                     (in-order (lambda (ls) (list-sort (lambda (x y) (string<? (format "~s" x) (format "~s" y))) ls))))
+                 (unless (equal? marks '(plan-conflict plan-conflict)) (set! bad-rebuild marks))
+                 (let ((rebuilt (row-links (side-r s))))
+                   (if (equal? (in-order rebuilt) (in-order (side-model s)))
+                       (vector-set! s 1 (reverse rebuilt))
+                       (set! bad-rebuild (list 'set rebuilt 'model (reverse (side-model s)))))))
+               (set! rebuilds (+ rebuilds 1)))
+              (else
+               (let ((t (random-triple)) (w (pick rand writers)))
+                 (side-link! s w (car t) (cadr t) (caddr t))
+                 (unlink-one! s w t '()))))
+            (set! points (+ points 1))
+            (let check ((k 0) (ss sides))
+              (cond ((null? ss) (loop (+ g 1)))
+                    ((side-differs (car ss)) => (lambda (d) (list 'group g 'op op 'side k d)))
+                    (else (check (+ k 1) (cdr ss))))))))))
+(for-each
+  (lambda (seed)
+    (let ((x (li2 seed 300)))
+      (printf "LI-2 reading, seed ~a: ~s\n" seed (if (car x) x (cadr x)))
+      (want (format "LI-2 seed ~a: 300 groups, every side's rows, edges and hash equal the old rule's model at every point, by id as by the whole list; each kind of step taken" seed)
+            (if (car x)
+                x
+                (let ((c (cadr x)))
+                  (list #f (map (lambda (k) (> (cadr (memq k c)) 0)) '(points removed nothing not-seen clones restores rebuilds))
+                        (cadr (memq 'bad-rebuild c)))))
+            '(#f (#t #t #t #t #t #t #t) #f))))
+  '(1 2))
+
+(define (triples r) (map (lambda (l) (list-head l 3)) (row-links r)))
+(define (chain-side n)
+  (let* ((s (make-side (reduce-empty) '() '()))
+         (v (list->vector (side-blocks! s "kg" (+ n 1)))))
+    (values s v)))
+(let-values (((s v) (chain-side 5)))
+  (for-each (lambda (i) (side-link! s "kg" (vector-ref v i) 'relates (vector-ref v (+ i 1)))) (iota 5))
+  (state-edges (side-r s))
+  (side-unlink! s "kg" (vector-ref v 1) 'relates (vector-ref v 2) '())
+  (side-unlink! s "kg" (vector-ref v 3) 'relates (vector-ref v 4) '())
+  (side-link! s "kg" (vector-ref v 5) 'relates (vector-ref v 0))
+  (want "LI-3 two unlinks and a link with no read between: each reader once, the links left in the order they were made"
+        (list (triples (side-r s)) (side-differs s))
+        (list (list (list (vector-ref v 0) 'relates (vector-ref v 1)) (list (vector-ref v 2) 'relates (vector-ref v 3))
+                    (list (vector-ref v 4) 'relates (vector-ref v 5)) (list (vector-ref v 5) 'relates (vector-ref v 0)))
+              #f)))
+
+(let-values (((o v) (chain-side 4)))
+  (define (t i j) (list (vector-ref v i) 'relates (vector-ref v j)))
+  (for-each (lambda (i) (side-link! o "kg" (vector-ref v i) 'relates (vector-ref v (+ i 1)))) (iota 4))
+  (state-edges (side-r o))
+  (side-unlink! o "kg" (vector-ref v 1) 'relates (vector-ref v 2) '())
+  (let* ((c (side-copy o (reduce-clone (side-r o))))
+         (o1 (triples (side-r o)))
+         (c1 (triples (side-r c))))
+    (side-unlink! c "kg" (vector-ref v 2) 'relates (vector-ref v 3) '())
+    (let ((c2 (triples (side-r c))))
+      (side-link! o "kg" (vector-ref v 4) 'relates (vector-ref v 0))
+      (want "LI-4 a clone taken between an unlink and the next read: the original read first, then the clone; an unlink on the clone, then the original read again"
+            (list o1 c1 c2 (triples (side-r o)) (side-differs o) (side-differs c))
+            (list (list (t 0 1) (t 2 3) (t 3 4)) (list (t 0 1) (t 2 3) (t 3 4)) (list (t 0 1) (t 3 4))
+                  (list (t 0 1) (t 2 3) (t 3 4) (t 4 0)) #f #f)))))
+
+(define (examined-during thunk)
+  (let ((n 0))
+    (parameterize ((pending-work-counter (lambda (kind k) (when (eq? kind 'examined) (set! n (+ n k))))))
+      (thunk))
+    n))
+;; -> (during the N unlinks, during the first whole-list read after them)
+(define (unlink-cost shape n)
+  (let-values (((s v) (chain-side n)))
+    (define (pair i) (if (eq? shape 'chain)
+                         (cons (vector-ref v i) (vector-ref v (+ i 1)))
+                         (cons (vector-ref v (+ i 1)) (vector-ref v 0))))
+    (for-each (lambda (i) (side-link! s "kg" (car (pair i)) 'relates (cdr (pair i)))) (iota n))
+    (state-edges (side-r s))
+    (let* ((u (examined-during (lambda () (for-each (lambda (i) (side-unlink! s "kg" (car (pair i)) 'relates (cdr (pair i)) '())) (iota n)))))
+           (f (examined-during (lambda () (state-edges (side-r s))))))
+      (list u f))))
+(define (within-2.5 c) (list (> (car c) 0) (<= (cadr c) (* 5/2 (car c))) (<= (caddr c) (* 5/2 (cadr c)))))
+(let ((chain (map (lambda (n) (unlink-cost 'chain n)) '(200 400 800)))
+      (hub (map (lambda (n) (unlink-cost 'hub n)) '(200 400 800))))
+  (printf "LI-5 reading, chain: examined during the N unlinks at 200 400 800 ~s, during the first read after ~s\n"
+          (map car chain) (map cadr chain))
+  (printf "LI-5 reading (not judged), hub: examined during the N unlinks at 200 400 800 ~s, during the first read after ~s\n"
+          (map car hub) (map cadr hub))
+  (want "LI-5 a chain's N unlinks in one reduce: examined during them, and during the first whole-list read after them, within 2.5 times per doubling"
+        (list (within-2.5 (map car chain)) (within-2.5 (map cadr chain)))
+        '((#t #t #t) (#t #t #t))))
+
+(let-values (((s v) (chain-side 200)))
+  (for-each (lambda (i) (side-link! s "kg" (vector-ref v i) 'relates (vector-ref v (+ i 1)))) (iota 200))
+  (for-each (lambda (i) (when (even? i) (side-unlink! s "kg" (vector-ref v i) 'relates (vector-ref v (+ i 1)) '()))) (iota 200))
+  (state-edges (side-r s))
+  (side-link! s "kg" (vector-ref v 200) 'relates (vector-ref v 0))
+  (want "LI-6 a whole-list read after a link examines the 101 links once: the removed links' pass is not run again"
+        (examined-during (lambda () (state-edges (side-r s))))
+        101))
 
 (printf "\n~a failures\nrows: ~a\npath-holders complete\n" bad rows-run)
 (exit (if (= bad 0) 0 1))
