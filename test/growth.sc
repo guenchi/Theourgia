@@ -27,7 +27,8 @@
 ;;         EACH READING IS R QUESTIONS, the same R for the three arms: R doubles
 ;;         from 1 until one reading of the smaller store is at least 200 ms
 ;;         (64 at most, and a line says so), so the smaller reading is well
-;;         above the clock's step. The row prints R and all nine readings.
+;;         above the clock's step. The row prints R and its readings; the
+;;         calibration prints each (R, milliseconds) it read before it settled.
 ;;         log lists every entry, each asked whether it was applied (F447).
 ;;         read's block id is found before the timing (it was once found inside
 ;;         it, by an outline, and read measured outline). UNDER THE
@@ -35,6 +36,14 @@
 ;;         and not judged: their checks (path-holders, children-list,
 ;;         changed-files-reference) cost what the code they replaced cost,
 ;;         which is the point of them; GR-2 and GR-3 count the work instead.
+;;         THE SCHEDULE IS ONE DECISION, from whether the row is judged: a
+;;         judged verb is calibrated and read in three rounds; a verb printed
+;;         and not judged takes one round of one question and no calibration,
+;;         and its line says R 1 and its three readings.
+;;   GR-1b the readings each verb took, against the list for the mode, written
+;;         out: nine for every verb plain; under the switch nine for check,
+;;         conflicts, log and read, three for export-code, changed-files and
+;;         outline.
 ;;   GR-2  where the work is counted: the path questions an export asks, each
 ;;         counted by the holders it examines (pending-work-counter's `path`),
 ;;         under 2.2 times on the larger store.
@@ -52,6 +61,9 @@
 ;;         `examined` counts the walk. UNDER THE DEGENERACY SWITCH the checks
 ;;         enumerate the state themselves, so these rows print their reading
 ;;         and are not judged, as GR-1 does for the checked verbs.
+;;
+;; EACH SECTION PRINTS A CLOCK LINE, wall and CPU seconds since the one before
+;; (never a row, never judged), so a kept output says where a later drift went.
 ;;
 ;; The commit and its verdict are not here (their own brief); `read` stays
 ;; linear by design.
@@ -80,12 +92,29 @@
      (begin (set! rows-run (+ rows-run 1))
             (with-expected label expect (x) (want-1 label (caught got) (caught x)))))))
 
+;; THE SECTION CLOCKS: wall by (current-time 'time-monotonic), this process's
+;; CPU by (cpu-time), each line the time since the previous clock
+(define clock-wall #f)
+(define clock-cpu #f)
+(define (clock-now)
+  (let ((t (current-time 'time-monotonic)))
+    (+ (* 1000. (time-second t)) (/ (time-nanosecond t) 1e6))))
+(define (clock! name)
+  (let ((w (clock-now)) (c (cpu-time)))
+    (when clock-wall
+      (printf "CLOCK ~a: wall ~,3f s cpu ~,3f s\n" name (/ (- w clock-wall) 1000.) (/ (- c clock-cpu) 1000.)))
+    (set! clock-wall w)
+    (set! clock-cpu c)))
+(printf "CLOCK load: cpu since process start ~,3f s\n" (/ (cpu-time) 1000.))
+(clock! "start")
+
 (define root
   (let ((v (getenv "THEOURGIA_TEST_ROOT")))
     (string-append (if (and (string? v) (> (string-length v) 0)) v "/tmp/theourgia-test")
                    "/growth-" (number->string (get-process-id)))))
 (system (string-append "rm -rf '" root "' && mkdir -p '" root "'"))
 (putenv "THEOURGIA_HOME" (string-append root "/home"))
+(clock! "root")
 
 ;; each file imports as its block and one child (the split keeps a file's
 ;; definitions together here), so 1000 files are about 2000 blocks
@@ -139,8 +168,11 @@
     (if b (cadr b) o)))
 
 (define empty (store! "empty" 0))
+(clock! "store empty")
 (define small (store! "small" files-n))
+(clock! "store small")
 (define large (store! "large" (* 2 files-n)))
+(clock! "store large")
 (printf "GR-0 blocks: small ~s large ~s\n" (block-count small) (block-count large))
 (want "GR-0 the larger store has twice the files of the smaller, and every import answered"
       (list (length (directory-list (string-append root "/small-src"))) (length (directory-list (string-append root "/large-src"))))
@@ -154,6 +186,7 @@
               (and (integer? e) (integer? sm) (integer? lg) (> sm e) (= (- lg e) (* 2 (- sm e))))))
       (list '() '() '() #t))
 
+(clock! "GR-0 rows")
 ;; ---- the verbs, timed by CPU time ------------------------------------------
 ;; (each verb's answer is checked once on every store, outside the timed
 ;; runs, after the list below: GR-0b)
@@ -169,6 +202,7 @@
         (cons 'read (let ((ids (map (lambda (st) (cons st (or (some-code-id st) "no-such-block")))
                                     (list empty small large))))
                       (lambda (st) (rpc-dispatch st (list 'read (cdr (assoc st ids))) "test"))))))
+(clock! "verbs list")
 ;; GR-0b, EACH TIMED VERB ANSWERS OK ON EVERY STORE, checked once outside the
 ;; timing (codex rounds (f) and (h)); and log answers one entry per applied
 ;; record, the records counted from check's writers, not from log itself.
@@ -199,11 +233,13 @@
                             (list empty small large)))
                      verbs)))
       '((changed-files empty (error unknown-tag)) (read empty (error unknown-id))))
+(clock! "GR-0b the 21 runs")
 (let ((counts (map (lambda (st) (list (answer-entries (rpc-dispatch st '(log) "test")) (applied-records st))) (list small large))))
   (printf "GR-0b log entries against applied records, small and large: ~s\n" counts)
   (want "GR-0b log answers one entry per applied record on the small and large stores"
         (map (lambda (c) (equal? (car c) (cadr c))) counts)
         '(#t #t)))
+(clock! "GR-0b the 4 apart")
 ;; -> the CPU time of R runs of THUNK, after a collection: Chez's
 ;; (cpu-time), the process's CPU time in milliseconds; whether it counts
 ;; system time beside user time is not read here
@@ -213,19 +249,23 @@
     (do ((i 0 (+ i 1))) ((= i r)) (thunk))
     (- (cpu-time) t0)))
 ;; -> R for RUN: the least of 1, 2, 4, ... 64 whose one reading of the smaller
-;; store is at least 200 ms; 64 with a printed line when none is
+;; store is at least 200 ms; 64 with a printed line when none is. Each probe
+;; prints its R and milliseconds.
 (define (repeats name run)
   (let loop ((r 1))
-    (cond ((>= (cpu-of r (lambda () (run small))) 200) r)
+    (cond ((let ((ms (cpu-of r (lambda () (run small)))))
+             (printf "GR-1 ~a calibration probe: R ~a, cpu ms ~a\n" name r ms)
+             (>= ms 200))
+           r)
           ((>= r 64)
            (printf "GR-1 ~a: R capped at 64, the smaller store's reading still under 200 ms\n" name)
            64)
           (else (loop (* r 2))))))
-;; -> ((empty small large) (each arm's three readings, in order)): each arm's
-;; smallest of three, interleaved, each reading R questions
-(define (readings run r)
+;; -> ((empty small large) (each arm's readings, in order)): each arm's
+;; smallest of ROUNDS, interleaved, each reading R questions
+(define (readings run r rounds)
   (let loop ((k 0) (e '()) (s '()) (l '()))
-    (if (= k 3)
+    (if (= k rounds)
         (list (list (apply min e) (apply min s) (apply min l))
               (list (reverse e) (reverse s) (reverse l)))
         (let* ((ee (cpu-of r (lambda () (run empty))))
@@ -237,22 +277,45 @@
 ;; way
 (define checked-verbs '(export-code changed-files outline))
 (define switched? (degeneracy-active))
+(define (judged? name) (not (and switched? (memq name checked-verbs))))
+;; THE SCHEDULE OF ONE VERB, decided here alone from whether its row is judged:
+;; -> (R rounds). A judged verb is calibrated and read in three rounds; one
+;; printed and not judged takes one round of one question, no calibration.
+(define (schedule v)
+  (if (judged? (car v))
+      (list (repeats (car v) (cdr v)) 3)
+      (list 1 1)))
+;; ((verb readings-taken) ...), newest first, for GR-1b
+(define readings-taken '())
 (for-each
   (lambda (v)
-    (let* ((reps (repeats (car v) (cdr v)))
-           (taken (readings (cdr v) reps))
+    (let* ((plan (schedule v))
+           (reps (car plan))
+           (c1 (clock! (format "GR-1 ~a calibration" (car v))))
+           (taken (readings (cdr v) reps (cadr plan)))
+           (c2 (clock! (format "GR-1 ~a readings" (car v))))
+           (count (apply + (map length (cadr taken))))
            (r (car taken))
            (small-ms (max 1 (- (cadr r) (car r))))
            (large-ms (max 1 (- (caddr r) (car r))))
-           (ratio (/ (inexact large-ms) small-ms)))
-      (define judged? (not (and switched? (memq (car v) checked-verbs))))
-      (printf "~a ~a: R ~a, cpu ms empty ~a small ~a large ~a, ratio ~,2f; the nine readings ~s\n"
-              (if judged? "GR-1" "GR-1 reading (not judged)") (car v) reps (car r) (cadr r) (caddr r) ratio
+           (ratio (/ (inexact large-ms) small-ms))
+           (judged (judged? (car v))))
+      (set! readings-taken (cons (list (car v) count) readings-taken))
+      (printf "~a ~a: R ~a, cpu ms empty ~a small ~a large ~a, ratio ~,2f; the ~a readings ~s\n"
+              (if judged "GR-1" "GR-1 reading (not judged)") (car v) reps (car r) (cadr r) (caddr r) ratio
+              (case count ((9) "nine") ((3) "three") (else count))
               (cadr taken))
       (want (format "GR-1 ~a on twice the store costs under 2.6 times, its empty-store cost taken off (under the switch, for export-code, changed-files and outline: not judged)" (car v))
-            (if judged? (< ratio 2.6) 'not-judged)
-            (if judged? #t 'not-judged))))
+            (if judged (< ratio 2.6) 'not-judged)
+            (if judged #t 'not-judged))))
   verbs)
+;; GR-1b, THE SCHEDULE TAKEN: the readings each verb took, against the list for
+;; the mode written out here, not computed by `schedule`
+(want "GR-1b each verb took the readings its mode names: nine for every verb plain; under the switch nine for check, conflicts, log and read, three for export-code, changed-files and outline"
+      (reverse readings-taken)
+      (if switched?
+          '((check 9) (conflicts 9) (export-code 3) (changed-files 3) (outline 3) (log 9) (read 9))
+          '((check 9) (conflicts 9) (export-code 9) (changed-files 9) (outline 9) (log 9) (read 9))))
 
 ;; ---- the work, counted ----------------------------------------------------
 ;; ONE RUN OF A VERB COUNTS EVERY KIND AT ONCE: -> a procedure from a kind to
@@ -280,6 +343,7 @@
         (list (> (s 'path) 0) (and (> (s 'path) 0) (< (/ (inexact (l 'path)) (s 'path)) 2.2)))
         '(#t #t))
   (examined-row (cons "GR-2" 'export-code) (s 'examined) (l 'examined)))
+(clock! "GR-2")
 
 ;; ---- the children questions --------------------------------------------------
 (for-each
@@ -291,7 +355,9 @@
             '(#t #t))
       (examined-row (cons "GR-3" (car v)) (s 'examined) (l 'examined))))
   (filter (lambda (v) (memq (car v) '(export-code changed-files))) verbs))
+(clock! "GR-3")
 
 (system (string-append "rm -rf '" root "'"))
+(clock! "cleanup")
 (printf "\n~a failures\nrows: ~a\ngrowth complete\n" bad rows-run)
 (exit (if (= bad 0) 0 1))
