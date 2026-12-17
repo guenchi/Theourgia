@@ -634,12 +634,22 @@
   ;; THE NEXT "]]" AND THE NEXT "]" ARE EACH ONE SEARCH OVER THIS TEXT, asked
   ;; through remembered-search: the `[[` rule asks the first from each `[[`,
   ;; link-at the second from each `[`, and an opener with no close no longer
-  ;; costs a search to the end of its own. VISIT, when given, is find-close's
-  ;; (inline-parse).
+  ;; costs a search to the end of its own. So is each emphasis closer, `*`
+  ;; and `_` with a run of one and of two, asked from each opener of its
+  ;; kind. The six wrappers are made once per call whatever the text holds.
+  ;; VISIT, when given, is find-close's and find-delim's (inline-parse).
   (define (parse-inline text bytes base . visit)
     (let* ((n (string-length text))
            (next-refs-close (remembered-search (lambda (from) (apply find-close text from "]]" visit))))
-           (next-link-close (remembered-search (lambda (from) (apply find-close text from "]" visit)))))
+           (next-link-close (remembered-search (lambda (from) (apply find-close text from "]" visit))))
+           (next-star-1 (remembered-search (lambda (from) (apply find-delim text from #\* 1 visit))))
+           (next-star-2 (remembered-search (lambda (from) (apply find-delim text from #\* 2 visit))))
+           (next-under-1 (remembered-search (lambda (from) (apply find-delim text from #\_ 1 visit))))
+           (next-under-2 (remembered-search (lambda (from) (apply find-delim text from #\_ 2 visit))))
+           (next-delim (lambda (c k)
+                         (if (char=? c #\*)
+                             (if (= k 1) next-star-1 next-star-2)
+                             (if (= k 1) next-under-1 next-under-2)))))
       (let loop ((i 0) (plain '()) (out '()))
         (define (flush)
           (if (null? plain)
@@ -679,12 +689,12 @@
                        (cons (list 'code (substring text (+ i run) close)) (flush)))
                  (loop (+ i 1) (cons (string-ref text i) plain) out))))
           ;; strong before emphasis: ** and __ are two characters
-          ((and (delim-at? text i 2) (find-delim text (+ i 2) (string-ref text i) 2))
+          ((and (delim-at? text i 2) ((next-delim (string-ref text i) 2) (+ i 2)))
            => (lambda (close)
                 (loop (+ close 2) '()
                       (cons (cons 'strong (apply parse-inline (substring text (+ i 2) close) bytes (+ base i 2) visit))
                             (flush)))))
-          ((and (delim-at? text i 1) (find-delim text (+ i 1) (string-ref text i) 1))
+          ((and (delim-at? text i 1) ((next-delim (string-ref text i) 1) (+ i 1)))
            => (lambda (close)
                 (loop (+ close 1) '()
                       (cons (cons 'em (apply parse-inline (substring text (+ i 1) close) bytes (+ base i 1) visit))
@@ -732,19 +742,27 @@
                  (>= m k)))
            (not (memv (string-ref text (+ i k)) '(#\space #\newline))))))
 
-  (define (find-delim text from c k)
+  ;; -> the least index I AFTER FROM such that C repeats at least K times
+  ;; from I in TEXT, I + K is at most its length, and the character before I
+  ;; is not a space or a line end; else #f. The test reads I alone, not FROM.
+  ;; VISIT, when given, is called with the index of every character the
+  ;; tests at each position read (inline-parse).
+  (define (find-delim text from c k . visit)
     (let ((n (string-length text)))
+      (define (at j)
+        (when (pair? visit) ((car visit) j))
+        (string-ref text j))
       (let loop ((i from))
         (cond
           ((>= (+ i k) (+ n 1)) #f)
           ((>= i n) #f)
-          ((and (char=? (string-ref text i) c)
+          ((and (char=? (at i) c)
                 (let same ((j i) (m 0))
-                  (if (and (< j n) (char=? (string-ref text j) c))
+                  (if (and (< j n) (char=? (at j) c))
                       (same (+ j 1) (+ m 1))
                       (>= m k)))
                 (> i from)
-                (not (memv (string-ref text (- i 1)) '(#\space #\newline))))
+                (not (memv (at (- i 1)) '(#\space #\newline))))
            i)
           (else (loop (+ i 1)))))))
 
@@ -763,14 +781,19 @@
               (else (loop (+ i 1)))))))
 
   ;; A FORWARD SEARCH ASKED AGAIN FROM A LATER START. SEARCH is
-  ;; (lambda (from) ...) and must answer the least index at or after FROM
-  ;; that passes a test which does not depend on FROM, else #f; the wrapper
-  ;; cannot check that. For such a search an answer R given for FROM = LO is
-  ;; also the answer for every FROM with LO <= FROM < R, and an answer #f for
-  ;; LO is the answer for every FROM at or after LO. -> a search with the same
-  ;; interface that keeps its last question and answer and gives that answer
-  ;; back for such a FROM without searching; any other FROM, one below LO
-  ;; included, is searched and kept. It is right for questions in any order.
+  ;; (lambda (from) ...) and must answer, for a test of the index alone that
+  ;; does not depend on FROM, either the least passing index at or after FROM
+  ;; (find-close) or the least passing index after FROM (find-delim), the
+  ;; same kind for every question of one wrapper, else #f; the wrapper cannot
+  ;; check that. For either kind an answer R given for FROM = LO is also the
+  ;; answer for every FROM with LO <= FROM < R: no index between LO and R
+  ;; passes, and R is at or after, and after, such a FROM. FROM = R itself is
+  ;; not reused: the first kind would answer R again, the second a later
+  ;; index. An answer #f for LO is the answer for every FROM at or after LO.
+  ;; -> a search with the same interface that keeps its last question and
+  ;; answer and gives that answer back for such a FROM without searching; any
+  ;; other FROM, one below LO included, is searched and kept. It is right for
+  ;; questions in any order.
   (define (remembered-search search)
     (let ((lo #f) (r #f))
       (lambda (from)
@@ -781,10 +804,11 @@
               (set! r a)
               a)))))
 
-  ;; ONE STRING'S INLINE PARSE, for the rows that count find-close's reads
-  ;; (md-brackets): TEXT parsed as a paragraph's joined lines are, its
-  ;; character map the string's own UTF-8 offsets, and VISIT, when given,
-  ;; called with every index find-close reads. md->blocks never passes it.
+  ;; ONE STRING'S INLINE PARSE, for the rows that count the closers' reads
+  ;; (md-brackets, md-emphasis): TEXT parsed as a paragraph's joined lines
+  ;; are, its character map the string's own UTF-8 offsets, and VISIT, when
+  ;; given, called with every index find-close and find-delim read.
+  ;; md->blocks never passes it.
   (define (inline-parse text . visit)
     (let ((n (string-length text)))
       (let offsets ((k 0) (b 0) (out '()))
