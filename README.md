@@ -4331,14 +4331,16 @@ abbreviated as `...`. An RPC `batch` answer is wrapped once more, as
 | `(error req-mismatch ...)` | that id already names a **different** request. No record was appended. |
 | `(error cursor-unreachable (after (<writer> . <seq>)) (writing ...))` | the cursor names a position the record could not have been written at, so the store cannot reason about where the request would have landed. |
 | `(error resolved-executed ...)` | an operator has recorded a determination for this request, and it says the work was done. |
-| `(error unknown <why>)` | the store cannot tell whether the request ran. It never guesses. |
+| `(error unknown <why>)` | the store cannot tell whether the request ran. It never guesses. A tracked batch sent again while `planned` or `partial` is answered without a reason; see [`batch`](#batch). |
 | `(error not-written reserved-not-written (sequence <n>))` | the append was reserved and nothing reached the log. Sending the request again runs it. |
 | `(error incomplete-request ...)` | some of the request's sub-operations are on disk and its plan record cannot be found to finish it from. |
 | `(error internal (reason "<message>") ...)` | a verb raised a condition no handler of its own answered; the dispatch answers it with the condition's message instead of failing. A verb that raises an `(error ...)` datum is answered with that datum. |
 
-`unknown` always says why, and the reason is something an operator can act on.
-They fall into three families, and this is not the whole list — the store adds a
-reason wherever it finds a new way to be unsure:
+`unknown` says why, and the reason is something an operator can act on. The one
+exception is a tracked batch sent again under its request while it is `planned` or
+`partial`: its answer carries no reason clause (see [`batch`](#batch)). The reasons
+fall into three families, and this is not the whole list — the store adds a reason
+wherever it finds a new way to be unsure:
 
 - **history in doubt** — `(range-overlaps (<writer> <from> <to>))`: a stretch the
   request could have occupied cannot be read, so the store cannot say whether the
@@ -4555,9 +4557,9 @@ or `partial` batch by itself — that is for the client holding the request:
 | unknown | one of the above cannot be established. |
 
 A tracked batch sent again under its request while it is `planned` or `partial` is
-answered unknown and nothing more is written: `(error unknown)` for `planned`, and for
-`partial` the list of the indices of the items found on disk after it, as in
-`(error unknown (0))` when only the first item ran.
+answered `(error unknown)`, followed for `partial` by the list of the indices of the
+items found on disk, as in `(error unknown (0))` when only the first item ran.
+Nothing more is written in either case.
 
 `partial` is the strongest of these and the store will not claim it lightly: every
 missing item must be clear of every stretch of history in doubt, the writer chain
