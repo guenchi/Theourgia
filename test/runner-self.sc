@@ -1447,8 +1447,9 @@
     (want "RS-S4 CONTROL: the same fixture with a root of letters, digits and / . - _ runs its shell command and finishes, the sentinel untouched"
           (list rc (contains? text "s4 ran") (contains? text "REFUSING") (slurp (cadr s)))
           '(0 #t #f "kept"))))
-;; NO TOP-LEVEL FORM OF A FIXTURE REACHES A SHELL PRIMITIVE BY NAME BEFORE A
-;; GUARD. Each .sc beside this file is read as forms (a file that does not read
+;; NO TOP-LEVEL FORM OF A FIXTURE NAMES A SHELL PRIMITIVE BEFORE A GUARD
+;; WRITTEN BEFORE IT, a guard read lexically (by its place in the text, not by
+;; the path a call takes through it). Each .sc beside this file is read as forms (a file that does not read
 ;; is red). A name the file defines at top level, by (define (f ...) BODY) or
 ;; (define f VALUE), "shells" when its BODY or its whole VALUE, whatever its
 ;; shape, names system, process or open-process-ports, or names a name of the
@@ -1472,8 +1473,12 @@
 ;; library's export; a primitive bound under another name by an import with
 ;; rename, or by a local binding; a command written into a string and run by
 ;; a child process; a self-guarded call written inside a lambda that never
-;; runs, which it still counts as the guard having run. It reads names, not
-;; values.
+;; runs, which it still counts as the guard having run; and A GUARD ON ANOTHER
+;; BRANCH: a procedure is self-guarded when its check is written before its
+;; first shell name anywhere in its definition, so a check in one case-lambda
+;; clause, or one arm of an if, counts for a shell in another clause or arm
+;; that a call reaches without running it. That gap is named for the next
+;; batch. It reads names, not values.
 (define shell-primitives '(system process open-process-ports))
 (define (forms-of file)
   (guard (e (#t 'unreadable))
@@ -1545,7 +1550,7 @@
   (list-sort string<? (filter (lambda (f) (let ((n (string-length f))) (and (> n 3) (string=? (substring f (- n 3) n) ".sc"))))
                               (directory-list "."))))
 (printf "RS-S5 reading: ~a fixture sources read\n" (length fixture-files))
-(want "RS-S5 no top-level form of a fixture beside this one reaches a shell primitive by name before a guard (the files that do, or do not read)"
+(want "RS-S5 no top-level form of a fixture beside this one names a shell primitive before a guard written before it, read lexically (the files that do, or do not read)"
       (filter (lambda (f) (unguarded-shell? f)) fixture-files)
       '())
 ;; ITS CONTROLS, each a small file it reads: two it must flag (a message left
