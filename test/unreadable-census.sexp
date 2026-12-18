@@ -832,22 +832,22 @@
    conservative a
    "R2g, by ruling: three sites, one rule -- log.sc's local-writer-name and barrier-artefacts and working.sc's writer-for read an owner.sexp or retired.sexp that cannot be stat'ed as absent, as the native presence test they replace did; the only places an unreadable entry still reads as absent"
    (e ((unreadable-entry? e) #f)))
-  ("log.sc" (atomic-write!) 1 guard
+  ("log.sc" (atomic-replace!) 1 guard
    (#t)
    propagate b
-   "atomic-write! re-raises after cleanup"
+   "atomic-replace!, the one body of atomic-write! and atomic-write-scratch!, re-raises after cleanup"
    (e (#t (when (unbox open?) (set-box! open? #f) (guard (e2 (#t (void))) (fd-close fd))) (guard (e2 (#t (void))) (unlink! tmp)) (raise e))))
-  ("log.sc" (atomic-write!) 2 guard
+  ("log.sc" (atomic-replace!) 2 guard
    (#t)
    unrelated a
    "cleanup inside a re-raising handler"
    (e2 (#t (void))))
-  ("log.sc" (atomic-write!) 3 guard
+  ("log.sc" (atomic-replace!) 3 guard
    (#t)
    unrelated a
    "cleanup inside a re-raising handler"
    (e2 (#t (void))))
-  ("log.sc" (atomic-write!) 4 guard
+  ("log.sc" (atomic-replace!) 4 guard
    (#t)
    unrelated a
    "cleanup"
