@@ -1449,11 +1449,17 @@
           '(0 #t #f "kept"))))
 ;; NO TOP-LEVEL FORM OF A FIXTURE REACHES A SHELL PRIMITIVE BY NAME BEFORE A
 ;; GUARD. Each .sc beside this file is read as forms (a file that does not read
-;; is red). A procedure the file defines at top level "shells" when its body
-;; names system, process or open-process-ports, or names a procedure of the
-;; file that shells (to a fixpoint). Any occurrence of such a name counts,
-;; called or passed: `(apply system ...)` and a name handed to for-each do.
-;; Import and library forms bind names and run nothing, and are passed over.
+;; is red). A name the file defines at top level, by (define (f ...) BODY) or
+;; (define f VALUE), "shells" when its BODY or its whole VALUE, whatever its
+;; shape, names system, process or open-process-ports, or names a name of the
+;; file that shells (to a fixpoint); no body is cut out of a value. Any
+;; occurrence of such a name counts, called or passed: `(apply system ...)`
+;; and a name handed to for-each do.
+;; Import and library forms bind names and run nothing, and are passed over;
+;; so are (define (f ...) ...) and a define whose value's head is literally
+;; lambda or case-lambda. Any other define is evaluated now: a value such as
+;; (let ((k 1)) (lambda () (system ...))) holding a shell name is read as
+;; running it, which errs to red, and the remedy is the include first.
 ;; Every other top-level form that names one runs a shell, and passes only
 ;; when a guard has run before it, or when every shelling procedure it names
 ;; (and no primitive directly) is SELF-GUARDED: its own body calls
@@ -1479,12 +1485,16 @@
         ((pair? x) (append (symbols-in (car x)) (symbols-in (cdr x))))
         ((vector? x) (apply append (map symbols-in (vector->list x))))
         (else '())))
-(define (procedure-definition form)
+;; -> (name forms procedure?) for a top-level define: FORMS is the whole body
+;; of (define (f ...) BODY ...) or the list holding the whole VALUE of
+;; (define f VALUE); PROCEDURE? is #t for the first shape and for a VALUE whose
+;; head is lambda or case-lambda; #f for any other form
+(define (definition form)
   (and (pair? form) (eq? (car form) 'define) (pair? (cdr form))
-       (cond ((pair? (cadr form)) (cons (car (cadr form)) (cddr form)))
-             ((and (symbol? (cadr form)) (pair? (cddr form)) (pair? (caddr form))
-                   (memq (car (caddr form)) '(lambda case-lambda)))
-              (cons (cadr form) (cdddr (caddr form))))
+       (cond ((pair? (cadr form)) (list (car (cadr form)) (cddr form) #t))
+             ((and (symbol? (cadr form)) (pair? (cddr form)))
+              (list (cadr form) (cddr form)
+                    (and (pair? (caddr form)) (memq (car (caddr form)) '(lambda case-lambda)) #t)))
              (else #f))))
 ;; -> #t when, reading BODY in order, a call (assertion-violation ... <message>)
 ;; comes before the first name in SHELLS
@@ -1507,25 +1517,27 @@
   (let ((forms (forms-of file)))
     (if (eq? forms 'unreadable)
         'unreadable
-        (let* ((defs (filter (lambda (d) d) (map procedure-definition forms)))
+        (let* ((defs (filter (lambda (d) d) (map definition forms)))
                (shelling
                  (let loop ((s '()))
                    (let ((s2 (fold-left (lambda (acc d)
                                           (if (and (not (memq (car d) acc))
                                                    (exists (lambda (y) (or (memq y shell-primitives) (memq y acc)))
-                                                           (symbols-in (cdr d))))
+                                                           (symbols-in (cadr d))))
                                               (cons (car d) acc) acc))
                                         s defs)))
                      (if (= (length s2) (length s)) s (loop s2)))))
                (shells (append shell-primitives shelling))
-               (self-guarded (map car (filter (lambda (d) (and (memq (car d) shelling) (guards-first? (cdr d) shells))) defs))))
+               (self-guarded (map car (filter (lambda (d) (and (caddr d) (memq (car d) shelling) (guards-first? (cadr d) shells))) defs))))
           (let loop ((fs forms) (included #f))
             (cond ((null? fs) #f)
                   ((equal? (car fs) '(include "expected.ss")) (loop (cdr fs) #t))
-                  ((procedure-definition (car fs)) (loop (cdr fs) included))
+                  ((let ((d (definition (car fs)))) (and d (caddr d))) (loop (cdr fs) included))
                   ((and (pair? (car fs)) (memq (caar fs) '(import library))) (loop (cdr fs) included))
                   (else
-                    (let ((named (filter (lambda (y) (memq y shells)) (symbols-in (car fs)))))
+                    (let* ((d (definition (car fs)))
+                           (named (filter (lambda (y) (and (memq y shells) (not (and d (eq? y (car d))))))
+                                          (symbols-in (if d (cadr d) (car fs))))))
                       (if (or (null? named) included (for-all (lambda (y) (memq y self-guarded)) named))
                           (loop (cdr fs) (or included (calls-any? (car fs) self-guarded)))
                           #t)))))))))
@@ -1537,18 +1549,22 @@
       (filter (lambda (f) (unguarded-shell? f)) fixture-files)
       '())
 ;; ITS CONTROLS, each a small file it reads: two it must flag (a message left
-;; in a string that is not a check; a call spelled over two lines) and three it
-;; must pass (the include first; a shell after a call of a self-guarded helper;
-;; the helper with its assertion first)
+;; in a string that is not a check; a call spelled over two lines; shells
+;; defined by a lambda, a case-lambda and a let over a lambda, each then
+;; called) and three it must pass (the include first; a shell after a call of
+;; a self-guarded helper; the helper with its assertion first)
 (define (control! name text) (let ((f (string-append root "/" name ".sc"))) (spit! f text) f))
-(want "RS-S5c the reading flags a stray message with an unguarded shell after it and a call spelled over two lines, and passes an include first, a shell after a call of a self-guarded helper, and a helper whose check comes first"
+(want "RS-S5c the reading flags a stray message with an unguarded shell after it, a call spelled over two lines, and shells defined by a lambda, a case-lambda and a let over a lambda, and passes an include first, a shell after a call of a self-guarded helper, and a helper whose check comes first"
       (map (lambda (c) (and (unguarded-shell? (control! (car c) (cdr c))) #t))
            (list (cons "c-unused-message" (string-append "(import (chezscheme))\n(define unused \"THEOURGIA_TEST_ROOT " guard-line "\")\n(system (string-append \"rm -rf \" (getenv \"THEOURGIA_TEST_ROOT\")))\n"))
                  (cons "c-two-lines" "(import (chezscheme))\n(system\n  (string-append \"rm -rf \" (getenv \"THEOURGIA_TEST_ROOT\")))\n")
+                 (cons "c-lambda" "(import (chezscheme))\n(define run-shell (lambda () (system (string-append \"mkdir -p \" (getenv \"THEOURGIA_TEST_ROOT\")))))\n(run-shell)\n")
+                 (cons "c-case-lambda" "(import (chezscheme))\n(define run-shell (case-lambda (() (system \"true\")) ((x) x)))\n(run-shell)\n")
+                 (cons "c-let-lambda" "(import (chezscheme))\n(define run-shell (let ((k 1)) (lambda () (system \"true\"))))\n(run-shell)\n")
                  (cons "c-include-first" "(import (chezscheme))\n(include \"expected.ss\")\n(system \"true\")\n")
                  (cons "c-guard-called-first" (string-append "(import (chezscheme))\n(define (test-dir n)\n  (unless (string? n) (assertion-violation 'test-dir \"THEOURGIA_TEST_ROOT " guard-line "\" n))\n  (system \"true\") n)\n(define d (test-dir \"x\"))\n(system (string-append \"rm -rf \" d))\n"))
                  (cons "c-helper-first" (string-append "(import (chezscheme))\n(define (test-dir n)\n  (unless (string? n) (assertion-violation 'test-dir \"THEOURGIA_TEST_ROOT " guard-line "\" n))\n  (system \"true\"))\n(define r (test-dir \"x\"))\n"))))
-      '(#t #t #f #f #f))
+      '(#t #t #t #t #t #f #f #f))
 ;; A LIBRARY DIRECTORY HOLDING A SPACE: fixtures build "CHEZSCHEMELIBDIRS="
 ;; followed by it unquoted, and the space would end the assignment
 (let* ((c (inner! '())) (s (spaced-case "s6")) (out (string-append (car c) "/s6.out")))
