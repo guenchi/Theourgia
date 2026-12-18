@@ -40,10 +40,13 @@
 ;;         judged verb is calibrated and read in three rounds; a verb printed
 ;;         and not judged takes one round of one question and no calibration,
 ;;         and its line says R 1 and its three readings.
-;;   GR-1b the readings each verb took, against the list for the mode, written
-;;         out: nine for every verb plain; under the switch nine for check,
-;;         conflicts, log and read, three for export-code, changed-files and
-;;         outline.
+;;   GR-1b what the schedule did for each verb, against the list for the mode,
+;;         written out: the readings it took, the rounds, the R its readings
+;;         asked (the questions counted, over the arms and the rounds) and
+;;         the calibration probes it made. A judged verb takes nine readings
+;;         in three rounds after at least one probe, its R the machine's and
+;;         not pinned; under the switch export-code, changed-files and outline
+;;         take three readings in one round of R 1, with no probe.
 ;;   GR-2  where the work is counted: the path questions an export asks, each
 ;;         counted by the holders it examines (pending-work-counter's `path`),
 ;;         under 2.2 times on the larger store.
@@ -250,10 +253,12 @@
     (- (cpu-time) t0)))
 ;; -> R for RUN: the least of 1, 2, 4, ... 64 whose one reading of the smaller
 ;; store is at least 200 ms; 64 with a printed line when none is. Each probe
-;; prints its R and milliseconds.
+;; prints its R and milliseconds, and is counted in probes-made (GR-1b).
+(define probes-made 0)
 (define (repeats name run)
   (let loop ((r 1))
     (cond ((let ((ms (cpu-of r (lambda () (run small)))))
+             (set! probes-made (+ probes-made 1))
              (printf "GR-1 ~a calibration probe: R ~a, cpu ms ~a\n" name r ms)
              (>= ms 200))
            r)
@@ -285,14 +290,21 @@
   (if (judged? (car v))
       (list (repeats (car v) (cdr v)) 3)
       (list 1 1)))
-;; ((verb readings-taken) ...), newest first, for GR-1b
+;; ((verb readings rounds R probes) ...), newest first, for GR-1b: what was
+;; done, counted where it happened -- the readings and the rounds from what
+;; `readings` returned, R from the questions its runs asked, the probes from
+;; probes-made -- not read back from `schedule`'s plan
 (define readings-taken '())
 (for-each
   (lambda (v)
-    (let* ((plan (schedule v))
+    (let* ((p0 probes-made)
+           (plan (schedule v))
+           (probes (- probes-made p0))
            (reps (car plan))
+           (asked 0)
+           (counted (lambda (st) (set! asked (+ asked 1)) ((cdr v) st)))
            (c1 (clock! (format "GR-1 ~a calibration" (car v))))
-           (taken (readings (cdr v) reps (cadr plan)))
+           (taken (readings counted reps (cadr plan)))
            (c2 (clock! (format "GR-1 ~a readings" (car v))))
            (count (apply + (map length (cadr taken))))
            (r (car taken))
@@ -300,7 +312,9 @@
            (large-ms (max 1 (- (caddr r) (car r))))
            (ratio (/ (inexact large-ms) small-ms))
            (judged (judged? (car v))))
-      (set! readings-taken (cons (list (car v) count) readings-taken))
+      (let ((rounds (length (car (cadr taken)))))
+        (set! readings-taken
+              (cons (list (car v) count rounds (/ asked (* 3 rounds)) probes) readings-taken)))
       (printf "~a ~a: R ~a, cpu ms empty ~a small ~a large ~a, ratio ~,2f; the ~a readings ~s\n"
               (if judged "GR-1" "GR-1 reading (not judged)") (car v) reps (car r) (cadr r) (caddr r) ratio
               (case count ((9) "nine") ((3) "three") (else count))
@@ -309,13 +323,22 @@
             (if judged (< ratio 2.6) 'not-judged)
             (if judged #t 'not-judged))))
   verbs)
-;; GR-1b, THE SCHEDULE TAKEN: the readings each verb took, against the list for
-;; the mode written out here, not computed by `schedule`
-(want "GR-1b each verb took the readings its mode names: nine for every verb plain; under the switch nine for check, conflicts, log and read, three for export-code, changed-files and outline"
-      (reverse readings-taken)
+;; GR-1b, THE SCHEDULE TAKEN: what was done for each verb, against the list for
+;; the mode written out here, not computed by `schedule`. A verb that made a
+;; probe shows `calibrated` in R's place, its R being the machine's; one that
+;; made none shows the R its readings asked.
+(printf "GR-1b reading (verb readings rounds R probes): ~s\n" (reverse readings-taken))
+(want "GR-1b what the schedule did for each verb is its mode's: plain, every verb nine readings in three rounds, calibrated by at least one probe; under the switch the same for check, conflicts, log and read, and three readings in one round of R 1 with no probe for export-code, changed-files and outline"
+      (map (lambda (e)
+             (let ((verb (car e)) (count (cadr e)) (rounds (caddr e)) (r (cadddr e)) (probes (car (cddddr e))))
+               (list verb count rounds (if (> probes 0) 'calibrated r) (if (> probes 0) 'probed 'no-probe))))
+           (reverse readings-taken))
       (if switched?
-          '((check 9) (conflicts 9) (export-code 3) (changed-files 3) (outline 3) (log 9) (read 9))
-          '((check 9) (conflicts 9) (export-code 9) (changed-files 9) (outline 9) (log 9) (read 9))))
+          '((check 9 3 calibrated probed) (conflicts 9 3 calibrated probed) (export-code 3 1 1 no-probe)
+            (changed-files 3 1 1 no-probe) (outline 3 1 1 no-probe) (log 9 3 calibrated probed) (read 9 3 calibrated probed))
+          '((check 9 3 calibrated probed) (conflicts 9 3 calibrated probed) (export-code 9 3 calibrated probed)
+            (changed-files 9 3 calibrated probed) (outline 9 3 calibrated probed) (log 9 3 calibrated probed)
+            (read 9 3 calibrated probed))))
 
 ;; ---- the work, counted ----------------------------------------------------
 ;; ONE RUN OF A VERB COUNTS EVERY KIND AT ONCE: -> a procedure from a kind to
