@@ -46,12 +46,13 @@
 ;; IS BUILT FROM IT. Fixtures build `rm -rf <root>` and `mkdir -p <root>`
 ;; unquoted, and a root holding a space would be two arguments: `rm -rf` of a
 ;; directory beside the one meant. So every path a fixture takes from outside --
-;; the variables below when set, the current directory and the fixture's own
-;; path -- is checked here, against the rule the fixtures' own test-dir
-;; helpers use (letters, digits, / . - and _; a letter as char-alphabetic?
-;; reads it, which admits letters beyond ASCII: a shell splits on none of
-;; them). A refusal names the source and the character, and the process
-;; exits 2 before anything else runs.
+;; the variables below when set, each entry of CHEZSCHEMELIBDIRS and
+;; CHEZSCHEMELIBEXTS (their colons are their syntax and are not checked), the
+;; current directory and the fixture's own path -- is checked here, against
+;; the rule the fixtures' own test-dir helpers use (letters, digits, / . - and
+;; _; a letter as char-alphabetic? reads it, which admits letters beyond
+;; ASCII: a shell splits on none of them). A refusal names the source and the
+;; character, and the process exits 2 before anything else runs.
 ;; -> #t, or exits 2 with a line saying which WHAT holds which character
 (define (shell-safe-path! what path)
   (let loop ((i 0))
@@ -74,6 +75,19 @@
                 (let ((v (getenv name)))
                   (when (and v (> (string-length v) 0)) (shell-safe-path! name v))))
               '("THEOURGIA_TEST_ROOT" "THEOURGIA_TEST_SOCK" "THEOURGIA_RUN" "THEOURGIA_HOME"
-                "THEOURGIA_BASE_LIBDIR" "THEOURGIA_LIBDIR" "TMPDIR"))
+                "THEOURGIA_BASE_LIBDIR" "THEOURGIA_LIBDIR" "TMPDIR" "THEOURGIA_MD_CORPUS_STORE"
+                "THEOURGIA_SEED_STORE" "THEOURGIA_TEST_OTHER_VOLUME"))
+    (for-each (lambda (name)
+                (let ((v (getenv name)))
+                  (when v
+                    (let split ((s v))
+                      (let ((i (let find ((k 0))
+                                 (cond ((= k (string-length s)) #f)
+                                       ((char=? (string-ref s k) #\:) k)
+                                       (else (find (+ k 1)))))))
+                        (let ((part (if i (substring s 0 i) s)))
+                          (when (> (string-length part) 0) (shell-safe-path! (string-append "an entry of " name) part)))
+                        (when i (split (substring s (+ i 1) (string-length s)))))))))
+              '("CHEZSCHEMELIBDIRS" "CHEZSCHEMELIBEXTS"))
     (shell-safe-path! "the current directory" (current-directory))
     (shell-safe-path! "the fixture's own path" (car (command-line)))))

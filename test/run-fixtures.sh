@@ -492,8 +492,9 @@ trap 'on_signal 129' HUP
 trap 'on_signal 130' INT
 trap 'on_signal 143' TERM
 # A ROOT A SHELL WOULD SPLIT OR EXPAND IS REFUSED BEFORE ANYTHING IS MADE FROM
-# IT: the base the run root is made under and this runner's directory, which
-# the fixtures build unquoted commands from. The rule is the fixtures' own
+# IT: the base the run root is made under, this runner's directory, and the
+# library directory env.sh makes CHEZSCHEMELIBDIRS from, which the fixtures
+# build unquoted commands from. The rule is the fixtures' own
 # (test/expected.ss, shell-safe-path!): letters, digits, / . - and _. The
 # socket root needs no check: mktemp makes it from /tmp/ths. and letters.
 shell_safe() {
@@ -506,6 +507,7 @@ shell_safe() {
 }
 shell_safe THEOURGIA_TEST_ROOT "${THEOURGIA_TEST_ROOT:-/tmp}"
 shell_safe "the runner's directory" "$(pwd)"
+if [ -n "${THEOURGIA_LIBDIR:-}" ]; then shell_safe THEOURGIA_LIBDIR "$THEOURGIA_LIBDIR"; fi
 sock_root=$(mktemp -d /tmp/ths.XXXXXX) || {
   echo "REFUSING: mktemp -d /tmp/ths.XXXXXX made no socket root"
   exit 1

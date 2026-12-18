@@ -1447,37 +1447,118 @@
     (want "RS-S4 CONTROL: the same fixture with a root of letters, digits and / . - _ runs its shell command and finishes, the sentinel untouched"
           (list rc (contains? text "s4 ran") (contains? text "REFUSING") (slurp (cadr s)))
           '(0 #t #f "kept"))))
-;; EVERY FIXTURE REACHES A GUARD BEFORE ITS FIRST SHELL CALL, read from the
-;; sources beside this file, as the census counts it: a file's first call of
-;; system, sh, sh-out, process, open-process-ports or must! (comment lines
-;; left out) comes after its include of expected.ss, or after the allow-list
-;; message of its own test-dir helper; a file with none passes. A new fixture
-;; that shells before any guard reads red here.
-(define (first-at text needle)
-  (let ((n (string-length needle)) (m (string-length text)))
-    (let loop ((i 0)) (cond ((> (+ i n) m) #f) ((string=? (substring text i (+ i n)) needle) i) (else (loop (+ i 1)))))))
-(define (code-only text)
-  (apply string-append
-         (map (lambda (l) (if (let loop ((i 0)) (cond ((= i (string-length l)) #f)
-                                                      ((char=? (string-ref l i) #\space) (loop (+ i 1)))
-                                                      (else (char=? (string-ref l i) #\;))))
-                              "\n" (string-append l "\n")))
-              (lines-of text))))
+;; NO TOP-LEVEL FORM OF A FIXTURE REACHES A SHELL PRIMITIVE BY NAME BEFORE A
+;; GUARD. Each .sc beside this file is read as forms (a file that does not read
+;; is red). A procedure the file defines at top level "shells" when its body
+;; names system, process or open-process-ports, or names a procedure of the
+;; file that shells (to a fixpoint). Any occurrence of such a name counts,
+;; called or passed: `(apply system ...)` and a name handed to for-each do.
+;; Import and library forms bind names and run nothing, and are passed over.
+;; Every other top-level form that names one runs a shell, and passes only
+;; when a guard has run before it, or when every shelling procedure it names
+;; (and no primitive directly) is SELF-GUARDED: its own body calls
+;; assertion-violation with the test-dir rule's message, or includes
+;; expected.ss, before it names a shell -- the helpers' shape. A guard has run
+;; once a top-level (include "expected.ss") form has been read, or a top-level
+;; form has CALLED a self-guarded procedure (it stands at the head of a list
+;; in that form, as in (define d (test-dir "work"))).
+;; WHAT IT DOES NOT SEE, and does not claim: a shell reached through a
+;; library's export; a primitive bound under another name by an import with
+;; rename, or by a local binding; a command written into a string and run by
+;; a child process; a self-guarded call written inside a lambda that never
+;; runs, which it still counts as the guard having run. It reads names, not
+;; values.
+(define shell-primitives '(system process open-process-ports))
+(define (forms-of file)
+  (guard (e (#t 'unreadable))
+    (call-with-input-file file
+      (lambda (p) (let loop ((out '())) (let ((x (read p))) (if (eof-object? x) (reverse out) (loop (cons x out)))))))))
+;; -> the symbols X holds, in reading order (strings and other atoms left out)
+(define (symbols-in x)
+  (cond ((symbol? x) (list x))
+        ((pair? x) (append (symbols-in (car x)) (symbols-in (cdr x))))
+        ((vector? x) (apply append (map symbols-in (vector->list x))))
+        (else '())))
+(define (procedure-definition form)
+  (and (pair? form) (eq? (car form) 'define) (pair? (cdr form))
+       (cond ((pair? (cadr form)) (cons (car (cadr form)) (cddr form)))
+             ((and (symbol? (cadr form)) (pair? (cddr form)) (pair? (caddr form))
+                   (memq (car (caddr form)) '(lambda case-lambda)))
+              (cons (cadr form) (cdddr (caddr form))))
+             (else #f))))
+;; -> #t when, reading BODY in order, a call (assertion-violation ... <message>)
+;; comes before the first name in SHELLS
+(define (guards-first? body shells)
+  (let walk ((x body) (k (lambda (state) (eq? state 'guard))))
+    (cond ((or (equal? x '(include "expected.ss"))
+               (and (pair? x) (eq? (car x) 'assertion-violation)
+                    (exists (lambda (a) (and (string? a) (contains? a guard-line))) (if (list? x) x '()))))
+           (k 'guard))
+          ((pair? x) (walk (car x) (lambda (st) (if st (k st) (walk (cdr x) k)))))
+          ((and (symbol? x) (memq x shells)) (k 'shell))
+          (else (k #f)))))
+;; -> #t when one of NAMES stands at the head of a list anywhere in X
+(define (calls-any? x names)
+  (and (pair? x)
+       (or (and (symbol? (car x)) (memq (car x) names) #t)
+           (calls-any? (car x) names)
+           (calls-any? (cdr x) names))))
 (define (unguarded-shell? file)
-  (let* ((t (code-only (slurp file)))
-         (calls (filter (lambda (x) x) (map (lambda (w) (first-at t w))
-                                            '("(system " "(sh " "(sh-out " "(process " "(open-process-ports " "(must! "))))
-         (first (and (pair? calls) (apply min calls)))
-         (inc (first-at t "(include \"expected.ss\")"))
-         (own (first-at t guard-line)))
-    (and first (not (and inc (< inc first))) (not (and own (< own first))))))
+  (let ((forms (forms-of file)))
+    (if (eq? forms 'unreadable)
+        'unreadable
+        (let* ((defs (filter (lambda (d) d) (map procedure-definition forms)))
+               (shelling
+                 (let loop ((s '()))
+                   (let ((s2 (fold-left (lambda (acc d)
+                                          (if (and (not (memq (car d) acc))
+                                                   (exists (lambda (y) (or (memq y shell-primitives) (memq y acc)))
+                                                           (symbols-in (cdr d))))
+                                              (cons (car d) acc) acc))
+                                        s defs)))
+                     (if (= (length s2) (length s)) s (loop s2)))))
+               (shells (append shell-primitives shelling))
+               (self-guarded (map car (filter (lambda (d) (and (memq (car d) shelling) (guards-first? (cdr d) shells))) defs))))
+          (let loop ((fs forms) (included #f))
+            (cond ((null? fs) #f)
+                  ((equal? (car fs) '(include "expected.ss")) (loop (cdr fs) #t))
+                  ((procedure-definition (car fs)) (loop (cdr fs) included))
+                  ((and (pair? (car fs)) (memq (caar fs) '(import library))) (loop (cdr fs) included))
+                  (else
+                    (let ((named (filter (lambda (y) (memq y shells)) (symbols-in (car fs)))))
+                      (if (or (null? named) included (for-all (lambda (y) (memq y self-guarded)) named))
+                          (loop (cdr fs) (or included (calls-any? (car fs) self-guarded)))
+                          #t)))))))))
 (define fixture-files
   (list-sort string<? (filter (lambda (f) (let ((n (string-length f))) (and (> n 3) (string=? (substring f (- n 3) n) ".sc"))))
                               (directory-list "."))))
 (printf "RS-S5 reading: ~a fixture sources read\n" (length fixture-files))
-(want "RS-S5 every fixture beside this one reaches a guard before its first shell call (the files that do not)"
-      (filter unguarded-shell? fixture-files)
+(want "RS-S5 no top-level form of a fixture beside this one reaches a shell primitive by name before a guard (the files that do, or do not read)"
+      (filter (lambda (f) (unguarded-shell? f)) fixture-files)
       '())
+;; ITS CONTROLS, each a small file it reads: two it must flag (a message left
+;; in a string that is not a check; a call spelled over two lines) and three it
+;; must pass (the include first; a shell after a call of a self-guarded helper;
+;; the helper with its assertion first)
+(define (control! name text) (let ((f (string-append root "/" name ".sc"))) (spit! f text) f))
+(want "RS-S5c the reading flags a stray message with an unguarded shell after it and a call spelled over two lines, and passes an include first, a shell after a call of a self-guarded helper, and a helper whose check comes first"
+      (map (lambda (c) (and (unguarded-shell? (control! (car c) (cdr c))) #t))
+           (list (cons "c-unused-message" (string-append "(import (chezscheme))\n(define unused \"THEOURGIA_TEST_ROOT " guard-line "\")\n(system (string-append \"rm -rf \" (getenv \"THEOURGIA_TEST_ROOT\")))\n"))
+                 (cons "c-two-lines" "(import (chezscheme))\n(system\n  (string-append \"rm -rf \" (getenv \"THEOURGIA_TEST_ROOT\")))\n")
+                 (cons "c-include-first" "(import (chezscheme))\n(include \"expected.ss\")\n(system \"true\")\n")
+                 (cons "c-guard-called-first" (string-append "(import (chezscheme))\n(define (test-dir n)\n  (unless (string? n) (assertion-violation 'test-dir \"THEOURGIA_TEST_ROOT " guard-line "\" n))\n  (system \"true\") n)\n(define d (test-dir \"x\"))\n(system (string-append \"rm -rf \" d))\n"))
+                 (cons "c-helper-first" (string-append "(import (chezscheme))\n(define (test-dir n)\n  (unless (string? n) (assertion-violation 'test-dir \"THEOURGIA_TEST_ROOT " guard-line "\" n))\n  (system \"true\"))\n(define r (test-dir \"x\"))\n"))))
+      '(#t #t #f #f #f))
+;; A LIBRARY DIRECTORY HOLDING A SPACE: fixtures build "CHEZSCHEMELIBDIRS="
+;; followed by it unquoted, and the space would end the assignment
+(let* ((c (inner! '())) (s (spaced-case "s6")) (out (string-append (car c) "/s6.out")))
+  (s-fixture! (car c) "s6")
+  (let* ((rc (sh "cd " (car c) " && CHEZSCHEMELIBDIRS='" (caddr s) ":/tmp' scheme --script s6.sc > " out " 2>&1 < /dev/null"))
+         (text (slurp out)))
+    (want "RS-S6 a fixture run alone with a CHEZSCHEMELIBDIRS entry holding a space is refused at its include: exit 2, the line naming that entry and the space, its shell command never run"
+          (list rc (contains? text (string-append "REFUSING: an entry of CHEZSCHEMELIBDIRS " guard-line " (it holds #\\space)"))
+                (contains? text "s6 ran") (slurp (cadr s)))
+          '(2 #t #f "kept"))))
 
 (printf "rows: ~a\n" rows)
 (printf "~a failures\n" bad)
