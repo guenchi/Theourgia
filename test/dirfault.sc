@@ -17,6 +17,9 @@
 ;; directory and then the directory. A path substring naming the
 ;; directory matches both; dir= is what separates them.
 (import (chezscheme) (theourgia log) (theourgia ffi))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 ;; AN ARGUMENT THIS PROBE CANNOT DO WITHOUT, ASKED FOR BY NAME. Reading
 ;; `(cadr (command-line))` with no argument raises on `cadr`, and a probe
 ;; that died that way is indistinguishable from one that crashed -- so a
@@ -30,6 +33,8 @@
         (begin (printf "usage: dirfault.sc <directory>\n") (exit 2))
         (cadr a))))
 (define d (dirfault-argument))
+;; THE DIRECTORY THIS PROBE IS GIVEN is its path from outside: checked the same way.
+(define directory-checked (shell-safe-path! "the directory argument" d))
 (system (string-append "rm -rf " d "; mkdir -p " d))
 (printf "~s\n"
         (guard (e ((fs-error? e) (list 'raised (fs-error-op e))))

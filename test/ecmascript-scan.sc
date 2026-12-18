@@ -29,6 +29,9 @@
         (only (theourgia languages) language-for-name language-for-path language-property language-runner)
         (only (theourgia code-suggest) suggest-boundaries)
         (only (theourgia digest) sha256 bytevector->hex))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 (define bad 0)
 (define rows 0)

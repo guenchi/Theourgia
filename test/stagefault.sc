@@ -16,6 +16,9 @@
 ;; The point of the stage dimension: the SAME fault must fire in the
 ;; stage it names and nowhere else. Two writes, two stages, one armed.
 (import (chezscheme) (theourgia ffi) (theourgia trace))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 ;; The trace switch is injected now, not a parameter: (theourgia trace)
 ;; takes neither getenv nor make-parameter so that it stays portable.
 (define theourgia-trace?
@@ -33,6 +36,8 @@
         (begin (printf "usage: stagefault.sc <directory>\n") (exit 2))
         (cadr a))))
 (define d (stagefault-argument))
+;; THE DIRECTORY THIS PROBE IS GIVEN is its path from outside: checked the same way.
+(define directory-checked (shell-safe-path! "the directory argument" d))
 (system (string-append "rm -rf " d "; mkdir -p " d))
 (define (fresh name)
   (let ((p (string-append d "/" name)))

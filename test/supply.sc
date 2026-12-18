@@ -39,6 +39,9 @@
         (only (theourgia extensions) extension-verbs)
         (only (theourgia crc32) crc32-hex)
         (only (theourgia digest) sha256 bytevector->hex))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 (include "forge-record.ss")
 

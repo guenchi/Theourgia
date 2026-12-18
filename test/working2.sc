@@ -15,6 +15,9 @@
 
 (import (chezscheme) (theourgia rpc) (theourgia working)
         (theourgia store) (theourgia reduce) (theourgia ffi))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 (define failures 0)
 (define (want name actual expected)
   (if (equal? actual expected) (printf "ok ~a\n" name)

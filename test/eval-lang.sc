@@ -49,10 +49,9 @@
                  "/eval-lang-" (number->string (get-process-id))))
 (when (file-exists? root)
   (assertion-violation 'eval-lang "scratch directory already exists" root))
-(system (string-append "mkdir -p " root))
-
 (define (quoted a)
   (string-append "'" (apply string-append (map (lambda (c) (if (char=? c #\') "'\\''" (string c))) (string->list a))) "'"))
+(system (string-append "mkdir -p " (quoted root)))
 (define (sh . xs) (system (apply string-append xs)))
 (define (sh-out . xs)
   (let* ((p (process (apply string-append xs))) (s (get-string-all (car p))))

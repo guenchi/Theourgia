@@ -1403,6 +1403,82 @@
           (list done (and red #t) (and unguarded #t) (and red unguarded (< red unguarded)) (rc-of c))
           '(#t #t #t #t 2))))
 
+(printf "== RS-S: a root a shell would split is refused before anything is made from it ==\n")
+;; A ROOT HOLDING A SPACE: unquoted, `rm -rf <d>/a b` removes <d>/a, the
+;; directory beside the one meant. Each case makes <d>/a/keep as the sentinel
+;; and gives the space-holding <d>/a b; the guard refuses before any command.
+(define (spaced-case name)
+  (let ((d (string-append root "/" name)))
+    (sh "mkdir -p " d "/a")
+    (spit! (string-append d "/a/keep") "kept")
+    (list d (string-append d "/a/keep") (string-append d "/a b"))))
+(define guard-line "may use only letters, digits, / . - and _")
+(define (s-fixture! dir name)
+  (spit! (string-append dir "/" name ".sc")
+         (string-append "(import (chezscheme))\n(include \"expected.ss\")\n"
+                        "(system (string-append \"rm -rf \" (getenv \"THEOURGIA_TEST_ROOT\") \"/x\"))\n"
+                        "(printf \"" name " ran~%\")\n")))
+(let* ((c (inner! '())) (s (spaced-case "s1")) (out (string-append (car c) "/s1.out"))
+       (rc (sh "cd " (car c) " && THEOURGIA_TEST_ROOT='" (caddr s) "' sh run-fixtures.sh > " out " 2>&1 < /dev/null"))
+       (text (slurp out)))
+  (want "RS-S1 the runner given a base holding a space refuses it before anything is made: exit 2, the line naming THEOURGIA_TEST_ROOT and the space, the sentinel beside it untouched, nothing made beside it"
+        (list rc (contains? text (string-append "REFUSING: THEOURGIA_TEST_ROOT " guard-line " (it holds ' ')"))
+              (slurp (cadr s)) (entries (car s)) (entries (string-append (car s) "/a")))
+        '(2 #t "kept" ("a") ("keep"))))
+(let* ((c (inner! '())) (s (spaced-case "s2")) (out (string-append (car c) "/s2.out")))
+  (s-fixture! (car c) "s2")
+  (let* ((rc (sh "cd " (car c) " && THEOURGIA_TEST_ROOT='" (caddr s) "' scheme --script s2.sc > " out " 2>&1 < /dev/null"))
+         (text (slurp out)))
+    (want "RS-S2 a fixture run alone with a root holding a space is refused at its include of expected.ss: exit 2, the line naming THEOURGIA_TEST_ROOT and the space, its shell command never run, the sentinel untouched"
+          (list rc (contains? text (string-append "REFUSING: THEOURGIA_TEST_ROOT " guard-line " (it holds #\\space)"))
+                (contains? text "s2 ran") (slurp (cadr s)) (entries (car s)))
+          '(2 #t #f "kept" ("a")))))
+(let* ((s (spaced-case "s3")) (out (string-append root "/s3.out"))
+       (rc (sh "scheme --script dirfault.sc '" (caddr s) "' > " out " 2>&1 < /dev/null"))
+       (text (slurp out)))
+  (want "RS-S3 a probe given a directory holding a space refuses it: exit 2, the line naming the directory argument and the space, the sentinel untouched, nothing made beside it"
+        (list rc (contains? text (string-append "REFUSING: the directory argument " guard-line " (it holds #\\space)"))
+              (slurp (cadr s)) (entries (car s)))
+        '(2 #t "kept" ("a"))))
+(let* ((c (inner! '())) (s (spaced-case "s4")) (out (string-append (car c) "/s4.out")))
+  (s-fixture! (car c) "s4")
+  (let* ((rc (sh "cd " (car c) " && THEOURGIA_TEST_ROOT=" (car s) "/ok scheme --script s4.sc > " out " 2>&1 < /dev/null"))
+         (text (slurp out)))
+    (want "RS-S4 CONTROL: the same fixture with a root of letters, digits and / . - _ runs its shell command and finishes, the sentinel untouched"
+          (list rc (contains? text "s4 ran") (contains? text "REFUSING") (slurp (cadr s)))
+          '(0 #t #f "kept"))))
+;; EVERY FIXTURE REACHES A GUARD BEFORE ITS FIRST SHELL CALL, read from the
+;; sources beside this file, as the census counts it: a file's first call of
+;; system, sh, sh-out, process, open-process-ports or must! (comment lines
+;; left out) comes after its include of expected.ss, or after the allow-list
+;; message of its own test-dir helper; a file with none passes. A new fixture
+;; that shells before any guard reads red here.
+(define (first-at text needle)
+  (let ((n (string-length needle)) (m (string-length text)))
+    (let loop ((i 0)) (cond ((> (+ i n) m) #f) ((string=? (substring text i (+ i n)) needle) i) (else (loop (+ i 1)))))))
+(define (code-only text)
+  (apply string-append
+         (map (lambda (l) (if (let loop ((i 0)) (cond ((= i (string-length l)) #f)
+                                                      ((char=? (string-ref l i) #\space) (loop (+ i 1)))
+                                                      (else (char=? (string-ref l i) #\;))))
+                              "\n" (string-append l "\n")))
+              (lines-of text))))
+(define (unguarded-shell? file)
+  (let* ((t (code-only (slurp file)))
+         (calls (filter (lambda (x) x) (map (lambda (w) (first-at t w))
+                                            '("(system " "(sh " "(sh-out " "(process " "(open-process-ports " "(must! "))))
+         (first (and (pair? calls) (apply min calls)))
+         (inc (first-at t "(include \"expected.ss\")"))
+         (own (first-at t guard-line)))
+    (and first (not (and inc (< inc first))) (not (and own (< own first))))))
+(define fixture-files
+  (list-sort string<? (filter (lambda (f) (let ((n (string-length f))) (and (> n 3) (string=? (substring f (- n 3) n) ".sc"))))
+                              (directory-list "."))))
+(printf "RS-S5 reading: ~a fixture sources read\n" (length fixture-files))
+(want "RS-S5 every fixture beside this one reaches a guard before its first shell call (the files that do not)"
+      (filter unguarded-shell? fixture-files)
+      '())
+
 (printf "rows: ~a\n" rows)
 (printf "~a failures\n" bad)
 (sh "rm -rf " root)

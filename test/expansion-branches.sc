@@ -34,6 +34,9 @@
 ;; which is the question a name collision answers no to, and which nothing
 ;; else here asks until much later.
 (import (chezscheme))
+;; THE SHELL-PATH GUARD (expected.ss) runs before the first shell command below, so the
+;; include comes right after the import.
+(include "expected.ss")
 
 (define (test-dir name)
   (let* ((root (let ((v (getenv "THEOURGIA_TEST_ROOT")))
@@ -52,7 +55,6 @@
     (printf "~a ~a -> ~s~a\n" (if ok "ok  " "FAIL") label got
             (if ok "" (format "   WANT ~s" expect)))))
 
-(include "expected.ss")
 (define-syntax want
   (syntax-rules ()
     ((_ label got expect)

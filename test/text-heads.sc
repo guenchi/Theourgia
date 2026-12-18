@@ -1,5 +1,8 @@
 #!r6rs
 (import (chezscheme) (theourgia regex) (theourgia languages) (theourgia text-code))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 (define bad 0)
 (define (want name got expected)
   (if (equal? got expected) (printf "ok ~a\n" name)

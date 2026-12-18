@@ -16,6 +16,9 @@
 ;; The faults that leave a file behind, so the file can be asked what
 ;; actually happened rather than the error being taken at its word.
 (import (chezscheme) (theourgia ffi) (theourgia trace))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 ;; The trace switch is injected now, not a parameter: (theourgia trace)
 ;; takes neither getenv nor make-parameter so that it stays portable.
 (define theourgia-trace?
@@ -30,6 +33,8 @@
     (if (null? args)
         (begin (printf "usage: fault-file.sc <directory>\n") (exit 2))
         (car args))))
+;; THE DIRECTORY THIS PROBE IS GIVEN is its path from outside: checked the same way.
+(define directory-checked (shell-safe-path! "the directory argument" dir))
 (system (string-append "rm -rf " dir "; mkdir -p " dir "/reg"))
 (define log (string-append dir "/000001.sexp"))
 (define reg (string-append dir "/reg/instances.sexp"))

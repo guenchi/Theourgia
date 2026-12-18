@@ -16,6 +16,9 @@
 ;; A directory flush must be injectable, and must still be told apart
 ;; from a file flush by its op symbol.
 (import (chezscheme) (theourgia ffi) (theourgia trace))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 ;; The trace switch is injected now, not a parameter: (theourgia trace)
 ;; takes neither getenv nor make-parameter so that it stays portable.
 (define theourgia-trace?
@@ -26,6 +29,8 @@
     (if (null? args)
         (begin (printf "usage: dirflush.sc <directory>\n") (exit 2))
         (car args))))
+;; THE DIRECTORY THIS PROBE IS GIVEN is its path from outside: checked the same way.
+(define directory-checked (shell-safe-path! "the directory argument" d))
 (system (string-append "rm -rf " d "; mkdir -p " d "/segdir " d "/regdir"))
 (parameterize ((theourgia-trace? #t))
   (for-each

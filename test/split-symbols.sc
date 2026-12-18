@@ -24,6 +24,9 @@
         (only (theourgia code-markers) projection-decode)
         (only (theourgia code-project) read-code-bytes)
         (only (theourgia digest) sha256 bytevector->hex))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 (define bad 0)
 (define rows 0)

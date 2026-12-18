@@ -41,3 +41,39 @@
                                           (lambda () 'expected-raised)))))
                     expected)))
            body))))))
+
+;; A ROOT A SHELL WOULD SPLIT OR EXPAND IS REFUSED BEFORE ANY SHELL COMMAND
+;; IS BUILT FROM IT. Fixtures build `rm -rf <root>` and `mkdir -p <root>`
+;; unquoted, and a root holding a space would be two arguments: `rm -rf` of a
+;; directory beside the one meant. So every path a fixture takes from outside --
+;; the variables below when set, the current directory and the fixture's own
+;; path -- is checked here, against the rule the fixtures' own test-dir
+;; helpers use (letters, digits, / . - and _; a letter as char-alphabetic?
+;; reads it, which admits letters beyond ASCII: a shell splits on none of
+;; them). A refusal names the source and the character, and the process
+;; exits 2 before anything else runs.
+;; -> #t, or exits 2 with a line saying which WHAT holds which character
+(define (shell-safe-path! what path)
+  (let loop ((i 0))
+    (if (= i (string-length path))
+        #t
+        (let ((c (string-ref path i)))
+          (if (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\/ #\. #\- #\_)))
+              (loop (+ i 1))
+              (begin
+                (printf "REFUSING: ~a may use only letters, digits, / . - and _ (it holds ~s): ~a\n" what c path)
+                (flush-output-port (current-output-port))
+                (exit 2)))))))
+;; THIS BINDING EXISTS TO RUN THE CHECK AT INCLUDE TIME. The file is included
+;; among a fixture's definitions, where an expression would make the include
+;; invalid wherever a body or a program expects definitions first; a
+;; definition whose value is the check runs it there all the same.
+(define shell-roots-checked
+  (begin
+    (for-each (lambda (name)
+                (let ((v (getenv name)))
+                  (when (and v (> (string-length v) 0)) (shell-safe-path! name v))))
+              '("THEOURGIA_TEST_ROOT" "THEOURGIA_TEST_SOCK" "THEOURGIA_RUN" "THEOURGIA_HOME"
+                "THEOURGIA_BASE_LIBDIR" "THEOURGIA_LIBDIR" "TMPDIR"))
+    (shell-safe-path! "the current directory" (current-directory))
+    (shell-safe-path! "the fixture's own path" (car (command-line)))))

@@ -491,6 +491,21 @@ on_signal() {
 trap 'on_signal 129' HUP
 trap 'on_signal 130' INT
 trap 'on_signal 143' TERM
+# A ROOT A SHELL WOULD SPLIT OR EXPAND IS REFUSED BEFORE ANYTHING IS MADE FROM
+# IT: the base the run root is made under and this runner's directory, which
+# the fixtures build unquoted commands from. The rule is the fixtures' own
+# (test/expected.ss, shell-safe-path!): letters, digits, / . - and _. The
+# socket root needs no check: mktemp makes it from /tmp/ths. and letters.
+shell_safe() {
+  case $2 in
+    *[![:alnum:]/._-]*)
+      held=$(printf '%s' "$2" | tr -d '[:alnum:]/._-' | cut -c1)
+      echo "REFUSING: $1 may use only letters, digits, / . - and _ (it holds '$held'): $2"
+      exit 2 ;;
+  esac
+}
+shell_safe THEOURGIA_TEST_ROOT "${THEOURGIA_TEST_ROOT:-/tmp}"
+shell_safe "the runner's directory" "$(pwd)"
 sock_root=$(mktemp -d /tmp/ths.XXXXXX) || {
   echo "REFUSING: mktemp -d /tmp/ths.XXXXXX made no socket root"
   exit 1
