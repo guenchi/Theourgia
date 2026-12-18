@@ -3393,21 +3393,40 @@
   ;; replaced, run beside it after every applied record (THEOURGIA_DEGENERACY=1
   ;; at expansion, degeneracy.sc). Unset, none of this is compiled.
   (degeneracy-definitions
+    ;; ONE TABLE PER CALL, the second departure from the verbatim copy (the
+    ;; first is outline-recomputed's comparator): every lookup over the block
+    ;; list -- parent-of, tombed? and the orphans clause, each an assoc -- reads
+    ;; a table from id to entry, and the walk's bound is the list's length taken
+    ;; once, both made at the start of this call from the same list and kept no
+    ;; longer; the answers cannot differ, since the table holds each id's FIRST
+    ;; entry, the one assoc finds, and the bound is the same length. Under a
+    ;; counter, the table's entries, each lookup and each step of the walk are
+    ;; work of kind `reference`.
     (define (structure-recomputed r)
       (let* ((blocks (reduction-blocks r))
+             (bound (length blocks))
+             (by-id (let ((t (make-hashtable equal-hash equal?)))
+                      (for-each (lambda (e)
+                                  (unless (hashtable-contains? t (car e))
+                                    (hashtable-set! t (car e) e)))
+                                blocks)
+                      (work! 'reference bound)
+                      t))
+             (entry-of (lambda (id) (work! 'reference 1) (hashtable-ref by-id id #f)))
              (alive (filter (lambda (e) (not (blk-tomb (cdr e)))) blocks))
              (parent-of (lambda (id)
-                          (let ((e (assoc id blocks)))
+                          (let ((e (entry-of id)))
                             (and e (settled-parent (cdr e))))))
              (tombed? (lambda (id)
-                        (let ((e (assoc id blocks))) (and e (blk-tomb (cdr e)) #t))))
+                        (let ((e (entry-of id))) (and e (blk-tomb (cdr e)) #t))))
              ;; A CYCLE IS FOUND BY WALKING UP, and the walk is bounded by
              ;; the number of blocks: anything longer has revisited a name.
              (on-cycle?
                (lambda (id)
                  (let loop ((cur id) (steps 0) (seen '()))
+                   (work! 'reference 1)
                    (cond
-                     ((> steps (length blocks)) #t)
+                     ((> steps bound) #t)
                      ((member cur seen) (equal? cur id))
                      (else
                       (let ((p (parent-of cur)))
@@ -3437,7 +3456,7 @@
                                               (let ((p (settled-parent (cdr e))))
                                                 (and p (string? p)
                                                      (or (tombed? p)
-                                                         (not (assoc p blocks))))))
+                                                         (not (entry-of p))))))
                                             alive))))
           (cons 'unplaced
                 (list-sort string<?
@@ -3515,6 +3534,7 @@
             (assertion-violation 'degeneracy children-differs-line parent ids expected))))
       (define children-differs-line "degeneracy: a children list differs from the outline's")
       (define (sibling-compare r parent after answer)
+        (work! 'reference-question 1)
         (let* ((sibs (siblings-recomputed r parent))
                (expected
                  (if (not after)
