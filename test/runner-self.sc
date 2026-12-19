@@ -180,6 +180,25 @@
 
 ;; ---- the inner fixtures ------------------------------------------------------
 
+;; the body of a witness fixture NAME: it writes a child under the run root
+;; that runs kept-prefix's check, violating when VIOLATE?, its error port sent
+;; to /dev/null; when OWN?, the child is given a witness directory of the
+;; fixture's own, which the fixture then reads and reports
+(define (witness-child-text name violate? own?)
+  (string-append
+    "(define child (string-append (getenv \"THEOURGIA_TEST_ROOT\") \"/" name "-child.ss\"))\n"
+    "(define own (string-append (getenv \"THEOURGIA_TEST_ROOT\") \"/" name "-own\"))\n"
+    "(call-with-output-file child (lambda (p) (write '(import (chezscheme) (theourgia degeneracy)) p)\n"
+    "  (write '(guard (e (#t #f)) (degeneracy-check kept-prefix "
+    (if violate? "(assertion-violation 'stand-in \"a stand-in violation\")" "(void)")
+    ")) p)) 'replace)\n"
+    (if own? "(system (string-append \"mkdir -p '\" own \"'\"))\n" "")
+    "(system (string-append \"THEOURGIA_DEGENERACY=only:kept-prefix "
+    (if own? "THEOURGIA_DEGENERACY_WITNESS='\" own \"' " "")
+    "scheme --script '\" child \"' 2>/dev/null\"))\n"
+    (if own?
+        (string-append "(printf \"" name ": its own directory holds ~s file(s)~%\" (length (directory-list own)))\n")
+        "")))
 (define (scheme-fixture name body)
   (cons (string-append name ".sc")
         (string-append "(import (chezscheme))\n" body
@@ -218,6 +237,27 @@
             "(display \"unfinished, no newline\")\n(flush-output-port (current-output-port))\n"
             "(let ((p (console-error-port))) (put-string p \"\\nFAIL degeneracy: stand-in: a line alone\\n\") (flush-output-port p))\n"
             "(printf \"~%0 failures~%failline complete~%\")\n"))
+    ;; THE DEGENERACY WITNESS. Each of these starts a child that loads
+    ;; (theourgia degeneracy) with one check on; the child's error port goes to
+    ;; /dev/null, so nothing of it reaches the fixture's output, and only the
+    ;; line written into THEOURGIA_DEGENERACY_WITNESS can make the fixture red.
+    ;; witnessred: the child violates, with the directory the runner named.
+    (scheme-fixture "witnessred" (witness-child-text "witnessred" #t #f))
+    ;; witnessquiet: the child runs the check and does not violate.
+    (scheme-fixture "witnessquiet" (witness-child-text "witnessquiet" #f #f))
+    ;; witnessown: the child violates with a directory of the fixture's own,
+    ;; which the fixture reads: one line there, and the fixture is green.
+    (scheme-fixture "witnessown" (witness-child-text "witnessown" #t #t))
+    ;; late1 leaves the path of its directory under the run root; late2, run
+    ;; after it, writes a failure line into THAT directory -- a line arriving
+    ;; after late1 ended -- and says whether its own directory is another.
+    (scheme-fixture "late1"
+      "(call-with-output-file (string-append (getenv \"THEOURGIA_TEST_ROOT\") \"/late1.dir\") (lambda (p) (write (getenv \"THEOURGIA_DEGENERACY_WITNESS\") p)) 'replace)\n")
+    (scheme-fixture "late2"
+      (string-append
+        "(define first (call-with-input-file (string-append (getenv \"THEOURGIA_TEST_ROOT\") \"/late1.dir\") read))\n"
+        "(call-with-output-file (string-append first \"/late\") (lambda (p) (display \"FAIL degeneracy: stand-in: a late line\\n\" p)) 'append)\n"
+        "(printf \"late2: its own directory is another: ~s~%\" (not (equal? first (getenv \"THEOURGIA_DEGENERACY_WITNESS\"))))\n"))
     ;; TWO FIXTURES THAT DEFINE want: one evaluates the expected value bare,
     ;; one through the guard (expected.ss). The runner names the first and not
     ;; the second.
@@ -1425,6 +1465,35 @@
     (want "RS-H a fixture with counters 0, its sentinel, and one FAIL line on its error port after an unfinished line is red, and the run refuses with code 2"
           (list done (and (line-with c "RED failline") #t) (rc-of c))
           '(#t #t 2))))
+
+(printf "== RS-W: a violation in a child is red by the witness directory ==\n")
+;; ONE INNER RUN, FIVE FIXTURES (see witness-child-text): only witnessred's
+;; child writes into a directory the runner named and reads.
+(let ((c (inner! '("ok.py" "witnessred.sc" "witnessquiet.sc" "witnessown.sc" "late1.sc" "late2.sc"))))
+  (start! c)
+  (let* ((done (finished? c 180))
+         (red-line (find (lambda (l) (starts-with? l "RED witnessred")) (lines-of (run-log c))))
+         (summary (find (lambda (l) (starts-with? l "witness lines:")) (lines-of (run-log c))))
+         (out-text (lambda (n) (slurp (string-append (car c) "/out/" n ".out")))))
+    (printf "RS-W reading: rc ~s; ~s; ~s\n" (and done (rc-of c)) red-line summary)
+    (want "RS-W a fixture whose child violates with its error port sent to /dev/null is red by the witness alone: counters 0, its sentinel there, and its RED line says witness=1; the run refuses with 2"
+          (list done (rc-of c) (and red-line (word-in? red-line "witness=1") (word-in? red-line "counters=0")
+                                    (word-in? red-line "sentinel=1") #t)
+                (file-exists? (string-append (car c) "/out/witnessred.witness")))
+          '(#t 2 #t #t))
+    (want "RS-W a fixture whose child runs the check and does not violate is green, and no witness directory of it is kept"
+          (list (and (line-with c "RED witnessquiet") #t) (file-exists? (string-append (car c) "/out/witnessquiet.witness")))
+          '(#f #f))
+    (want "RS-W a line written after a fixture ended, into its directory, is not counted for the next fixture: each has a fresh one"
+          (list (and (line-with c "RED late1") #t) (and (line-with c "RED late2") #t)
+                (contains? (out-text "late2") "its own directory is another: #t"))
+          '(#f #f #t))
+    (want "RS-W a fixture that points its child at a directory of its own is not red for that child, and the line is there"
+          (list (and (line-with c "RED witnessown") #t) (contains? (out-text "witnessown") "its own directory holds 1 file(s)"))
+          '(#f #t))
+    (want "RS-W the summary names the one fixture with witness lines, and its count"
+          summary
+          "witness lines: 1 fixture(s) in: witnessred(1)")))
 
 (printf "== RS-S: a root a shell would split is refused before anything is made from it ==\n")
 ;; A ROOT HOLDING A SPACE: unquoted, `rm -rf <d>/a b` removes <d>/a, the

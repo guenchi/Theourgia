@@ -74,6 +74,18 @@
 ;;; on by name and its row reads it, and the degeneracy-switch fixture's
 ;;; census pins that both are so.
 ;;;
+;;; A VIOLATION IS A FAILURE LINE WHATEVER THE CALLER DOES: a condition
+;;; leaving a check's expressions is written on the console's error port as
+;;; `FAIL degeneracy: <check>: ...` and passed on unchanged (degeneracy-check
+;;; below). AND A WITNESS LINE: when THEOURGIA_DEGENERACY_WITNESS names a
+;;; directory, the same line goes into a file of the process's own there, so
+;;; the runner counts a violation in a child whose error port nobody reads.
+;;; It is the one file this library writes outside a store, and only under the
+;;; switch. THAT IS WHY THIS LIBRARY IMPORTS ONE NAME OF (theourgia ffi),
+;;; file-append-unrecorded!: every file this core writes goes through ffi.sc,
+;;; and that one writes with no note in a scope's mutation record and no
+;;; injected fault, so the witness cannot change the write it watches.
+;;;
 ;;; `(degeneracy-active)` is #t when any check is on, `(degeneracy-active
 ;;; <name>)` when that one is, and `(degeneracy-checks-on)` is the list of the
 ;;; checks on, so a reading can print the instrument it was taken with.
@@ -81,7 +93,7 @@
 (library (theourgia degeneracy)
   (export degeneracy-definitions degeneracy-check degeneracy-active degeneracy-value
           degeneracy-checks-on degeneracy-known-checks)
-  (import (chezscheme))
+  (import (chezscheme) (only (theourgia ffi) file-append-unrecorded!))
 
   (meta define degeneracy-known
     '(structure-per-record structure-restored siblings-list sibling-order children-list path-holders replay-scan kept-prefix verdict-discoveries
@@ -196,7 +208,33 @@
            (line (list->string (map (lambda (ch) (if (char=? ch #\newline) #\space ch)) (string->list text))))
            (port (console-error-port)))
       (put-string port (string-append "\n" line "\n"))
-      (flush-output-port port)))
+      (flush-output-port port)
+      (degeneracy-witness! line)))
+
+  ;; THE WITNESS: when THEOURGIA_DEGENERACY_WITNESS names a directory (the
+  ;; runner names a fresh one per fixture, and a child inherits it), the same
+  ;; line is also written into a file of this process's own there, named by
+  ;; its process id, so a violation in a child whose error port nobody reads
+  ;; is still counted by the runner. Read at the violation, not at expansion.
+  ;; ONE WRITE PER VIOLATION (ffi's file-append-unrecorded!: the file opened
+  ;; in append mode, the whole line put at once with no buffer, the file
+  ;; closed, nothing noted); a second violation of the
+  ;; process is a second line of the same file, and no two processes share a
+  ;; file. A WRITE THAT FAILS DOES NOT LEAVE THE HANDLER and does not replace
+  ;; the violation's condition: the guard drops the extra copy and says so in
+  ;; one more line beginning FAIL on the console's error port, so the one case
+  ;; in which a child's line is lost is not also silent; the printed line and
+  ;; the raise stand.
+  (define (degeneracy-witness! line)
+    (let ((dir (getenv "THEOURGIA_DEGENERACY_WITNESS")))
+      (when (and (string? dir) (> (string-length dir) 0))
+        (guard (e (#t (let ((port (console-error-port)))
+                        (put-string port (string-append "\nFAIL degeneracy: the witness could not be written: "
+                                                        (call-with-string-output-port (lambda (o) (write dir o)))
+                                                        "\n"))
+                        (flush-output-port port))))
+          (file-append-unrecorded! (string-append dir "/" (number->string (get-process-id)))
+                                   (string->utf8 (string-append line "\n")))))))
 
   ;; (degeneracy-value <name> <on> <off>): <on> when the check is on; the other
   ;; is not compiled

@@ -401,7 +401,7 @@
           redirect-stdio! spawn-detached! spawn-captured! spawn-piped! child-wait! ignore-sigpipe!
           process-environment reap-children! path-case-sensitive?
           fd-close-on-exec! fd-close-on-exec? online-processors mkdir-p-unrecorded!
-          file-ensure-unrecorded!
+          file-ensure-unrecorded! file-append-unrecorded!
           process-id wall-clock-ms machine-home env-or libc-entry-name condition-errno)
   (import (chezscheme)
           (only (igropyr platform)
@@ -3572,6 +3572,24 @@
   ;; admission's slot files (eval-admission.sc eval-admit!), which are
   ;; administration and not the request's writes.
   (define (file-ensure-unrecorded! path) (file-ensure-body! path #f))
+
+  ;; AN APPEND THAT LEAVES NO TRACE IN A SCOPE'S RECORD, for a writer that
+  ;; must not change what it watches -- the degeneracy witness, which
+  ;; writes a violation's line while a store write may be open around it,
+  ;; is its first user, and the hold seam's pair above is its precedent.
+  ;; BYTES are appended to PATH, the file created if absent, in one write
+  ;; on a port with no buffer, then closed: no note, no trace event, and no
+  ;; injected fault (it goes through none of fd-open, write-once, fd-close),
+  ;; so a fault armed for the write it watches cannot be spent here.
+  ;; NOTHING OF A STORE MAY BE WRITTEN THROUGH IT: a store's writes are
+  ;; recorded, traced and open to injection by design. A failure raises as
+  ;; Chez raises it; the caller decides what a lost copy means.
+  (define (file-append-unrecorded! path bv)
+    (unless (and (string? path) (bytevector? bv))
+      (assertion-violation 'file-append-unrecorded! "path must be a string and bytes a bytevector" path bv))
+    (let ((port (open-file-output-port path (file-options no-fail no-truncate append) (buffer-mode none))))
+      (put-bytevector port bv)
+      (close-port port)))
 
   (define (file-ensure-body! path record?)
     (unless (string? path)

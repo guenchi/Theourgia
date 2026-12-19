@@ -275,11 +275,15 @@
 (define (count-of text needle)
   (let ((n (string-length needle)) (m (string-length text)))
     (let loop ((i 0) (k 0)) (cond ((> (+ i n) m) k) ((string=? (substring text i (+ i n)) needle) (loop (+ i n) (+ k 1))) (else (loop (+ i 1) k))))))
-;; a child: CHILD-TEXT run with LIBDIRS under only:sibling-order -> (rc out err)
-(define (child name child-text libdirs)
+;; a child: CHILD-TEXT run with LIBDIRS under only:sibling-order -> (rc out err).
+;; WITNESS, when given, is a degeneracy witness directory of the child's own:
+;; a child that violates on purpose writes its line there, not into the one
+;; the runner named for this fixture, and its row judges what landed there.
+(define (child name child-text libdirs . witness)
   (let ((script (string-append root "/" name ".ss")) (out (string-append root "/" name ".out")) (err (string-append root "/" name ".err")))
     (put! script child-text)
     (let ((rc (system (string-append "THEOURGIA_DEGENERACY=only:sibling-order THEOURGIA_HOME=" (quoted (string-append root "/home-" name))
+                                     (if (pair? witness) (string-append " THEOURGIA_DEGENERACY_WITNESS=" (quoted (car witness))) "")
                                      " CHEZSCHEMELIBDIRS=" (quoted libdirs) " CHEZSCHEMELIBEXTS='.sc::.no-obj:.sls::.no-obj:.scm::.no-obj'"
                                      " scheme --script " (quoted script) " > " (quoted out) " 2> " (quoted err) " < /dev/null"))))
       (list rc (text-of out) (text-of err)))))
@@ -368,19 +372,25 @@
 (define applied
   (let ((src (text-of (string-append tree "/reduce.sc"))) (cp (text-of (string-append copy "/reduce.sc"))))
     (list (count-of src target) (count-of cp target) (count-of cp mutated))))
-(define refused (child "refuse-mutant" (import-child-text "refuse-mutant" 2) (string-append root "/lib")))
+(define refused-witness (string-append root "/refuse-mutant.degeneracy-witness"))
+(system (string-append "mkdir -p " (quoted refused-witness)))
+(define refused (child "refuse-mutant" (import-child-text "refuse-mutant" 2) (string-append root "/lib") refused-witness))
+(define refused-witness-text
+  (apply string-append (map (lambda (f) (text-of (string-append refused-witness "/" f))) (directory-list refused-witness))))
 (define refusal-line "the siblings differ from the outline's")
 (printf "SR-4 reading: control rc ~a out ~s; mutant rc ~a, the line in its answer ~a, on its error port ~a\n"
         (car control) (cadr control) (car refused)
         (has-substring? (cadr refused) refusal-line) (has-substring? (caddr refused) refusal-line))
-(want "SR-4 the check still refuses: the copy is mutated in that one place (the source holds the line once, the copy not at all and the mutated line once), the control child answers ok, and the mutant child does not answer ok, says the siblings differ from the outline's in its answer, and writes the check's failure line on its error port although the verb's guard made the raise an answer"
+(want "SR-4 the check still refuses: the copy is mutated in that one place (the source holds the line once, the copy not at all and the mutated line once), the control child answers ok, and the mutant child does not answer ok, says the siblings differ from the outline's in its answer, and writes the check's failure line on its error port although the verb's guard made the raise an answer; its own degeneracy witness directory holds sibling-order's failure lines and no other"
       (list applied
             (let ((d (guard (e (#t 'UNREADABLE)) (read (open-string-input-port (cadr control)))))) (and (pair? d) (car d)))
             (let ((d (guard (e (#t 'UNREADABLE)) (read (open-string-input-port (cadr refused))))))
               (not (and (pair? d) (eq? (car d) 'ok))))
             (has-substring? (cadr refused) refusal-line)
-            (has-substring? (caddr refused) (string-append "FAIL degeneracy: sibling-order: " refusal-line)))
-      '((1 0 1) ok #t #t #t))
+            (has-substring? (caddr refused) (string-append "FAIL degeneracy: sibling-order: " refusal-line))
+            (let ((all (count-of refused-witness-text "\n")) (own (count-of refused-witness-text "FAIL degeneracy: sibling-order: ")))
+              (and (> own 0) (= all own))))
+      '((1 0 1) ok #t #t #t #t))
 
 (system (string-append "rm -rf " (quoted root)))
 (printf "\n~a failures\nrows: ~a\nstructure-reference complete\n" bad rows-run)

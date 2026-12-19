@@ -52,7 +52,7 @@ datum-completion 3 7 5ef1f32b77ac02113d66eb65ae4a8fa6
 datum-draft 36 40 5f3b79585036222132e468b6dcb62a7b
 datum-import - 82 69599dffb64acb0a1c34ab2d867ab237
 datum-self 18 106 fe5bd305d481ab904eb4e94a8bd59218
-degeneracy-switch 20 27 3df025eee829f3f497c4c0cd8665a170
+degeneracy-switch 24 32 88e1c5587a1167be762f484f931066ed
 delete-targets 6 11 133451329ea219acbe01552e28c576e7
 delivery-order 14 17 ba1f53fc005b33e64a86728057b7bf1f
 dep-check - 4 c307f34b36a10d54b549410aeef9d498
@@ -102,7 +102,7 @@ growth 22 99 329ec6fbca8ec0d30f9eedef2ca105fd
 hash-view 16 19 d43f14ae90fb936eb29050970c180730
 import-git 57 74 79f83fe923b7ec43b33bfb32f4ade466
 import-symbols 80 85 53ce412236f8ec00f312e0570184549c
-index-fork 25 48 44d310edc1a87663153f1f03562a18d5
+index-fork 26 50 3c4780065a83b2a2d3bf17a08ac16103
 inode-detect - 6 efd9b3431edeedde7bcc9845c53b560f
 insert-cost 6 73 e42114f2eb563c2dcb7f12206ee85429
 io-yield 24 31 b7d4de579a7f5ce67c21364f97e143bb
@@ -194,12 +194,12 @@ revoke-restore 37 40 9794d650d4e6340e6badb30ea6deb0d0
 row-baseline 16 37 58c3954adf9a0dab796de76c6bfdf90f
 rpc1 39 55 aecf6a4420dd656b978ec793c8522e23
 rule-check 62 67 c051d95533780812af0219e8b1e9ddf3
-runner-self 91 128 206d08436d4ed85b1d1daef755b7f835
+runner-self 96 135 2939743a1fcb19d41fcea43ee0d3abd4
 sb2 17 27 891e28d4e2b6d55bbd6afe3f4841389b
 scheme-definers 19 25 1061b47acb41396373d33cfdb47a00c7
 scope-model 13 19 ca977bc9cd92a72c554d492d888e3588
 scope-once 18 29 9f94d6469380f772bc22d219a26d30c0
-segment-memory 29 38 f40530b8546d60e4cff0057519281195
+segment-memory 29 39 1188f483d71448960dce0bdc2947a615
 session-advance 61 71 cb3fc2e18dbbe0c770c0a55343d46eca
 signal-audit 95 127 5f7cebb78f86c63e1c067d1c8b532274
 since-contract 57 60 5f0385a577fc331100dca7ce193de5de
@@ -220,7 +220,7 @@ store-memory 17 37 cf70a8968f4f590125adb065882cc231
 store-rules 38 43 1f23c8559c3e6a5ee0e88d8fb76ba42e
 store1 59 74 25418f32c524f05053f238a6b6d96b67
 structure-graph 4 8 9764915a4733c9e406acee76317e3744
-structure-reference 6 14 1d21b4b7c0c2e06e27c3747d2b5a7ffc
+structure-reference 6 14 460ff72f3397565ba79eced9be0c463e
 structure-strings 4 8 81bab16ff2c7e5abd20d7d0591016234
 subtree 15 19 9fc8310512f0ef37ee411e05cfb7a1b5
 supply 209 213 9dd2d5dd20cf5bada9af6e2a22ee6960
@@ -237,7 +237,7 @@ unscoped-lock 2 11 cb1aad662008a92bd8bc87dfc07c0d3c
 validity 35 38 b5f35026efd4eda053d4f74a846bb8aa
 verb-libraries-lazy 25 31 8e98db71f9cd20d9586eeba10c005a68
 verb-registry 23 28 42c45eb0607abad807aa22ddb092a25e
-verdict-discoveries 21 44 aa20f29c39cd39bb5a2fb21024e6f9ef
+verdict-discoveries 21 44 d843eb0f78d81c63a30ae9af1dd7e4b6
 verify-guard - 3 0fc686c1fcbbdc235de7a93f53c82093
 verify-l4 - 14 9676df0f5ab614725215d746d2a76fd9
 view-fields 15 18 8011d458a22bda77e968c22ed16604a2

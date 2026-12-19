@@ -416,6 +416,22 @@ says it reached its end, both counters (`failures` and `mismatches`) are zero,
 and no hard line (`FAIL` / `MISMATCH` / `Exception`) appears. Any one alone is
 not enough — a file that stops in the middle prints no failures.
 
+A hard line can also come from outside the fixture's output: **the witness
+directory.** Before each fixture the runner makes a fresh, empty directory,
+`<run root>/witness/<name>`, and names it to the fixture, and so to every child
+it starts, in `THEOURGIA_DEGENERACY_WITNESS`. A degeneracy violation
+(`degeneracy.sc`) prints its `FAIL degeneracy:` line on the error port of the
+process it happens in and also writes it into a file of that process's own in
+that directory, one file per process id. After the fixture ends the runner
+counts every line there as a hard line of that fixture, says how many in its
+`RED` line (`witness=<n>`), keeps the directory as `<out>/<name>.witness`
+when it holds one, and prints one summary line, `witness lines: <k>
+fixture(s)`, naming each with its count. So a violation in a child whose error
+port nobody reads is red all the same. A fixture that violates on purpose points
+the variable at a directory of its own for that child or that call, and judges
+what lands there itself. A fixture started without the runner has no such
+variable, and nothing is written.
+
 Alongside the suite, this batch was checked by seeding each fixed defect back
 into the source and requiring a named row to go red. At the time of delivery
 that set holds **80 seeded defects**, with the base verified against the working

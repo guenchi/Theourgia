@@ -1295,15 +1295,17 @@
   ;; arguments, in order, and the outcome, a log error by its fields. The
   ;; scan's callback answers what the replay's callback answered at the
   ;; same call, so a stop lands where it landed; the caller's callback is
-  ;; not called twice. A difference prints one fixed line and raises.
+  ;; not called twice. A difference raises with one fixed line, inside
+  ;; degeneracy-check replay-scan, which writes it as the check's failure line
+  ;; (and the witness's) before any caller's guard sees the raise.
   ;;
   ;; AND EVERY DELIVERY IS WATCHED. What a replay hands on is the
   ;; memory's own objects, shared with every later replay of the entry,
   ;; so a callback must not change them. Under the switch the values are
   ;; copied before the callback runs, the comparison reads the copies,
   ;; and after the callback returns the values are compared with the
-  ;; copies: a callback that changed one is named in a second fixed line,
-  ;; with the writer, the segment and the sequence, and raises. The whole
+  ;; copies: a callback that changed one raises with a second fixed line,
+  ;; the writer, the segment and the sequence, in the same way. The whole
   ;; suite under the switch is then a census, by execution, of the
   ;; callbacks that change what they are given.
   ;;
@@ -1330,8 +1332,8 @@
                 (assertion-violation 'degeneracy provided-differs-line writer (vector-ref names i)))
               (loop (+ i 1)))))))
     (define provided-differs-line "a provided discovery differs from a fresh one")
-    (define replay-differs-line "degeneracy: a replay differs from scan-segment of the same bytes")
-    (define consumer-changed-line "degeneracy: a consumer changed a value it was delivered")
+    (define replay-differs-line "a replay differs from scan-segment of the same bytes")
+    (define consumer-changed-line "a consumer changed a value it was delivered")
     (define (opened x)
       (cond
         ((pair? x) (cons (opened (car x)) (opened (cdr x))))
@@ -1367,11 +1369,8 @@
                           (let* ((args (snapshot (list off seq ts actor deps payload)))
                                  (v (deliver off seq ts actor deps payload)))
                             (unless (equal? (list off seq ts actor deps payload) args)
-                              (let ((port (console-error-port)))
-                                (fprintf port "~a: writer ~s segment ~s seq ~s\n"
-                                         consumer-changed-line writer seg seq)
-                                (flush-output-port port))
-                              (assertion-violation 'degeneracy consumer-changed-line writer seg seq))
+                              (degeneracy-check replay-scan
+                                (assertion-violation 'degeneracy consumer-changed-line writer seg seq)))
                             (set! replayed (cons (cons args v) replayed))
                             v))))
              (answers (reverse replayed))
@@ -1386,10 +1385,8 @@
                             (if #f #f))))))
         (unless (and (equal? (opened (map car (reverse replayed))) (opened (reverse scanned)))
                      (equal? (opened outcome) (opened fresh)))
-          (let ((port (console-error-port)))
-            (fprintf port "~a: writer ~s segment ~s\n" replay-differs-line writer seg)
-            (flush-output-port port))
-          (assertion-violation 'degeneracy replay-differs-line writer seg))
+          (degeneracy-check replay-scan
+            (assertion-violation 'degeneracy replay-differs-line writer seg)))
         outcome)))
 
   ;; ---- the snapshot frame --------------------------------------------------

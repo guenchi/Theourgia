@@ -142,7 +142,11 @@
 (define (child-paths tag)
   (map (lambda (x) (string-append root "/" tag x)) '(".ss" ".out" ".err" ".done" ".pid")))
 (define (start-child! tag setting program args)
-  (let ((ps (child-paths tag)))
+  (let ((ps (child-paths tag))
+        (setting (if (and (>= (string-length setting) (string-length witness-switch))
+                          (string=? (substring setting 0 (string-length witness-switch)) witness-switch))
+                     (string-append setting " THEOURGIA_DEGENERACY_WITNESS='" (own-witness-dir tag) "'")
+                     setting)))
     (call-with-output-file (car ps) (lambda (p) (for-each (lambda (f) (write f p) (newline p)) program)) 'replace)
     (system (string-append "sh -c \"" setting " scheme --script '" (car ps) "' "
                            (apply string-append (map (lambda (a) (string-append "'" a "' ")) args))
@@ -172,6 +176,18 @@
     path))
 (define plain-switch "env -u THEOURGIA_DEGENERACY")
 (define witness-switch "THEOURGIA_DEGENERACY=only:index-fork")
+;; THE DEGENERACY WITNESS DIRECTORY OF THE CHILDREN THAT MAY VIOLATE ON
+;; PURPOSE. The runner names one per fixture (THEOURGIA_DEGENERACY_WITNESS)
+;; and counts a violation's line written there as this fixture's; a child
+;; under the witness switch is pointed at a directory of its own instead, and
+;; IF-W judges what landed in all of them: index-fork's lines and no other.
+;; The children under the plain switch keep the runner's.
+(define own-witness-dirs '())
+(define (own-witness-dir tag)
+  (let ((d (string-append root "/" tag ".degeneracy-witness")))
+    (system (string-append "rm -rf '" d "' && mkdir -p '" d "'"))
+    (set! own-witness-dirs (cons d own-witness-dirs))
+    d))
 (define witness-known? (and (memq 'index-fork (degeneracy-known-checks)) #t))
 ;; the witness's line as degeneracy-check writes it (degeneracy.sc): a line
 ;; the runner counts as a failure, read here from a child's error port as
@@ -622,6 +638,17 @@
 (want "IF-9 a cold rebuild inside a write session's verdict reports progress, and yields, once per file it scans: two writers, two segment files in one, a file in incoming/ and one in damaged/"
       (list (car if9) (cadr if9) (list-sort < (caddr if9)))
       '((5 5) 5 (1 2)))
+
+(define own-witness-text
+  (apply string-append
+         (map (lambda (d) (apply string-append (map (lambda (f) (file-text (string-append d "/" f))) (directory-list d))))
+              own-witness-dirs)))
+(printf "IF-W reading: ~a witness children, their degeneracy witness directories ~s\n" (length own-witness-dirs) own-witness-text)
+(want "IF-W the witness children's own degeneracy witness directories hold index-fork's failure lines and no other, at least one in all (IF-1a's violation), so pointing them away hides nothing else"
+      (let ((all (let loop ((i 0) (k 0)) (if (= i (string-length own-witness-text)) k (loop (+ i 1) (if (char=? (string-ref own-witness-text i) #\newline) (+ k 1) k)))))
+            (own (count-lines own-witness-text "FAIL degeneracy: index-fork: ")))
+        (list (= all own) (> own 0)))
+      '(#t #t))
 
 (printf "\n~a failures\nrows: ~a\nindex-fork complete\n" bad rows-run)
 (exit (if (= bad 0) 0 1))

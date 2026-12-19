@@ -76,7 +76,7 @@
                   (when (and v (> (string-length v) 0)) (shell-safe-path! name v))))
               '("THEOURGIA_TEST_ROOT" "THEOURGIA_TEST_SOCK" "THEOURGIA_RUN" "THEOURGIA_HOME"
                 "THEOURGIA_BASE_LIBDIR" "THEOURGIA_LIBDIR" "TMPDIR" "THEOURGIA_MD_CORPUS_STORE"
-                "THEOURGIA_SEED_STORE" "THEOURGIA_TEST_OTHER_VOLUME"))
+                "THEOURGIA_SEED_STORE" "THEOURGIA_TEST_OTHER_VOLUME" "THEOURGIA_DEGENERACY_WITNESS"))
     (for-each (lambda (name)
                 (let ((v (getenv name)))
                   (when v

@@ -9,7 +9,7 @@
 # HOME is read once, for the real run root, and then set to this run's test
 # home (below, after real_run_root); only THEOURGIA_* names are counted here.
 # ENVIRONMENT READ: HOME THEOURGIA_FIXTURE_LIMIT THEOURGIA_LIBDIR THEOURGIA_RUNNER_NORMALISED THEOURGIA_TEST_ROOT
-# ENVIRONMENT NAMED, NOT READ: THEOURGIA_HOME THEOURGIA_INJECT THEOURGIA_RUN THEOURGIA_SUITE_TOKEN THEOURGIA_TEST_SOCK
+# ENVIRONMENT NAMED, NOT READ: THEOURGIA_DEGENERACY_WITNESS THEOURGIA_HOME THEOURGIA_INJECT THEOURGIA_RUN THEOURGIA_SUITE_TOKEN THEOURGIA_TEST_SOCK
 # EVERY SCRIPT IN THE DIRECTORY IS RUN, AND EVERY OUTCOME IS PRINTED BY
 # NAME. A hand-written list is silent about the file it forgot, and this
 # directory's list had forgotten smoke-wire -- red for days, because it
@@ -1097,7 +1097,7 @@ fi
 # NOTE: THE THREE CRITERIA ARE THE SAME for both kinds, and so is the
 # classifier: a sentinel line, no non-zero counter, no hard line. What
 # differs is only the interpreter.
-bad=0; ran=0; libs=""; probes=""; helpers=""; pyran=0; pyred=0
+bad=0; ran=0; libs=""; probes=""; helpers=""; pyran=0; pyred=0; witnessed=""
 for f in *.sc *.py; do
   # A GLOB THAT MATCHED NOTHING IS ITS OWN WORD in sh: a directory with no
   # python fixture handed this loop the literal `*.py`, which was launched,
@@ -1163,8 +1163,22 @@ for f in *.sc *.py; do
   # runner can stop the fixture and everything it started in that group
   # (see on_signal). A detached daemon leaves the group and is found by
   # the leak count instead.
+  # THE WITNESS: a fresh directory per fixture, named to it and to every
+  # child it starts by THEOURGIA_DEGENERACY_WITNESS. A degeneracy violation
+  # writes its failure line there too (degeneracy.sc), one file per process,
+  # so a violation in a child whose error port nobody reads still reaches
+  # this count. Every line in it is a hard line of the fixture; the
+  # directory is kept beside the output when it holds one. A line written
+  # after the fixture ended lands in its directory, never the next one's.
+  wdir="$run_root/witness/$n"
+  rm -rf "$wdir"; mkdir -p "$wdir"
+  THEOURGIA_DEGENERACY_WITNESS="$wdir"; export THEOURGIA_DEGENERACY_WITNESS
   run_tracked "$fixture_limit" "$out/$n.out" "$n" $runner "$f"
   rc=$?
+  wit=$(find "$wdir" -type f -exec cat {} + 2>/dev/null | grep -c '')
+  if [ "$wit" != 0 ]; then
+    rm -rf "$out/$n.witness"; cp -R "$wdir" "$out/$n.witness"; witnessed="$witnessed $n($wit)"
+  fi
   sent=$(grep -c "^$n complete" "$out/$n.out")
   # TWO USAGE SHAPES, BECAUSE THERE ARE TWO KINDS OF CALLER. A probe
   # writes a plain `usage:` line for a person; the CLI answers with one
@@ -1189,7 +1203,7 @@ for f in *.sc *.py; do
   # added this batch exit 0. Both are usage exits and neither is a
   # failure. Anything else -- including a signal, which is 128 and up --
   # is not a probe and goes through the checks below.
-  hard_here=$(grep -c "^FAIL\|^MISMATCH\|^Exception" "$out/$n.out")
+  hard_here=$(( $(grep -c "^FAIL\|^MISMATCH\|^Exception" "$out/$n.out") + wit ))
   cnt_here=$(grep -E "^[0-9]+ (failures|mismatches)" "$out/$n.out" | grep -vc "^0 ")
   if [ "$sent" = 0 ] && [ "$hard_here" = 0 ] && [ "$cnt_here" = 0 ] \
      && { [ "$rc" = 0 ] || [ "$rc" = 2 ]; } \
@@ -1199,11 +1213,11 @@ for f in *.sc *.py; do
   ran=$((ran+1))
   case "$f" in *.py) pyran=$((pyran+1));; esac
   cnt=$(grep -E "^[0-9]+ (failures|mismatches)" "$out/$n.out" | grep -vc "^0 ")
-  hard=$(grep -c "^FAIL\|^MISMATCH\|^Exception" "$out/$n.out")
+  hard=$(( $(grep -c "^FAIL\|^MISMATCH\|^Exception" "$out/$n.out") + wit ))
   if [ "$rc" != 0 ] || [ "$sent" = 0 ] || [ "$cnt" != 0 ] || [ "$hard" != 0 ]; then
     bad=$((bad+1))
     case "$f" in *.py) pyred=$((pyred+1));; esac
-    printf "RED %-20s rc=%-3s sentinel=%s counters=%s hard=%s\n" "$n" "$rc" "$sent" "$cnt" "$hard"
+    printf "RED %-20s rc=%-3s sentinel=%s counters=%s hard=%s witness=%s\n" "$n" "$rc" "$sent" "$cnt" "$hard" "$wit"
   fi
 done
 # AND THE CLASSES ARE COUNTED BACK -- WHICH DETECTS THE DIRECTORY
@@ -1241,6 +1255,10 @@ for vf in "$out"/*.out; do
   if [ "$vn" -gt 0 ]; then nvoid=$((nvoid+vn)); voids="$voids $(basename "$vf" .out)($vn)"; fi
 done
 echo "void rows: $nvoid${voids:+ in:$voids}"
+# THE WITNESS'S COUNT, by fixture: each one that left a line in its witness
+# directory, with how many (those lines are in its hard count above, and the
+# directory is kept as <out>/<name>.witness). Always printed, 0 included.
+echo "witness lines: $(echo $witnessed | wc -w | tr -d ' ') fixture(s)${witnessed:+ in:$witnessed}"
 echo "python fixtures run: $pyran"
 echo "libraries ($nlibs):$libs"
 echo "probes, printed a usage line ($nprobes):$probes"

@@ -109,6 +109,29 @@
              (loop (+ i 1) #f (+ k 1)))
             (else (loop (+ i 1) (char=? (string-ref text i) #\newline) k))))))
 
+;; THE DEGENERACY WITNESS DIRECTORY OF A VIOLATION MADE ON PURPOSE. The runner
+;; names one per fixture (THEOURGIA_DEGENERACY_WITNESS), and a violation writes
+;; its failure line there too, which the runner counts as this fixture's. A
+;; call or a child that provokes one on purpose is pointed at a directory of
+;; its own instead, and its row judges what landed there: its own check's
+;; line, and no other. Only those: every other child keeps the runner's.
+;; -> a fresh directory for TAG under the scratch root
+(define (own-witness-dir tag)
+  (let ((d (string-append root "/" tag ".degeneracy-witness")))
+    (system (string-append "rm -rf '" d "' && mkdir -p '" d "'"))
+    d))
+;; -> every line written into directory D, as one text
+(define (witness-dir-text d)
+  (apply string-append
+         (map (lambda (f) (call-with-input-file (string-append d "/" f) get-string-all))
+              (if (file-directory? d) (directory-list d) '()))))
+;; -> #t when every line of TEXT begins with PREFIX, at least one when ON?, none
+;; when not
+(define (only-own-lines? text prefix on?)
+  (let ((all (let loop ((i 0) (k 0)) (if (= i (string-length text)) k (loop (+ i 1) (if (char=? (string-ref text i) #\newline) (+ k 1) k)))))
+        (own (count-lines text prefix)))
+    (and (= all own) (if on? (> own 0) (= own 0)))))
+
 ;; ---- a store and its writer --------------------------------------------------
 (define (fresh-store name)
   (let* ((st (string-append root "/" name))
@@ -191,18 +214,24 @@
 ;; output, where the runner would count it as this fixture's failure.
 (define vd1c-moved (box 0))
 (define vd1c-port (open-output-string))
+(define vd1c-witness (own-witness-dir "vd1c"))
 (define vd1c
-  (parameterize ((console-error-port vd1c-port))
-    (both-verdicts (car a) (cdr a) "RAN" (lambda () (set-box! vd1c-moved (requarantined-index! (car a)))))))
+  (let ((was (or (getenv "THEOURGIA_DEGENERACY_WITNESS") "")))
+    (putenv "THEOURGIA_DEGENERACY_WITNESS" vd1c-witness)
+    (let ((v (parameterize ((console-error-port vd1c-port))
+               (both-verdicts (car a) (cdr a) "RAN" (lambda () (set-box! vd1c-moved (requarantined-index! (car a))))))))
+      (putenv "THEOURGIA_DEGENERACY_WITNESS" was)
+      v)))
 ;; read once: get-output-string empties the port it reads
 (define vd1c-err (get-output-string vd1c-port))
 (printf "VD-1c the control: ~s frames placed quarantined; plain ~s, provided ~s; its error port ~s\n"
         (unbox vd1c-moved) (car vd1c) (cadr vd1c) vd1c-err)
-(want "VD-1c CONTROL: with only the provided arm's index changed, the two verdicts differ (the comparison sees the index); every failure line the capture took is index-fork's, and there is at least one where that check is on and none where it is off, so the capture hides only the violation it was made for"
+(want "VD-1c CONTROL: with only the provided arm's index changed, the two verdicts differ (the comparison sees the index); every failure line the capture took is index-fork's, at least one where that check is on and none where it is off, and the call's own degeneracy witness directory holds the same, so the capture and the directory hide only the violation they were made for"
       (let ((all (count-lines vd1c-err "FAIL")) (fork (count-lines vd1c-err "FAIL degeneracy: index-fork: ")))
         (list (> (unbox vd1c-moved) 0) (same? vd1c) (eq? 'execute (car (car vd1c)))
-              (= all fork) (if (degeneracy-active index-fork) (> fork 0) (= fork 0))))
-      '(#t #f #f #t #t))
+              (= all fork) (if (degeneracy-active index-fork) (> fork 0) (= fork 0))
+              (only-own-lines? (witness-dir-text vd1c-witness) "FAIL degeneracy: index-fork: " (degeneracy-active index-fork))))
+      '(#t #f #f #t #t #t))
 ;; a torn tail: bytes past the last newline of the current segment
 (define (current-segment-path st w)
   (let* ((p (discover-prefix st w 'shared)) (seg (car (discovery-physical-current p))))
@@ -410,9 +439,11 @@
     (write (list (car provided) (car plain)))))
 (define e (fresh-store "e"))
 (define vd2-release (string-append root "/vd2-release"))
+(define vd2-witness (own-witness-dir "vd2"))
 (define vd2
   (let* ((given (given-file! (car e) (cdr e) "vd2"))
-         (ps (start-child! "vd2" (string-append "THEOURGIA_INJECT=on THEOURGIA_HOLD=after-discovery:" vd2-release) vd2-child
+         (ps (start-child! "vd2" (string-append "THEOURGIA_INJECT=on THEOURGIA_HOLD=after-discovery:" vd2-release
+                                                " THEOURGIA_DEGENERACY_WITNESS='" vd2-witness "'") vd2-child
                            (list (car e) (cdr e) given))))
     (if (await-file (string-append vd2-release ".held"))
         (begin
@@ -431,10 +462,11 @@
 ;; UNDER THE SWITCH the child (which inherits it) compares the session's
 ;; discovery with a fresh one, sees the torn tail the session missed, prints its
 ;; line and refuses: the witness pins the premise's limit where it is on.
-(want "VD-2 a torn tail written without the lock at after-discovery: the session's discoveries (taken before it) say execute and a fresh discovery does not; under the switch the witness sees the difference, says so on the error port, and the verdict is unknown"
+(want "VD-2 a torn tail written without the lock at after-discovery: the session's discoveries (taken before it) say execute and a fresh discovery does not; under the switch the witness sees the difference, says so on the error port, and the verdict is unknown; the child's own degeneracy witness directory holds that line and no other where the witness is on, and nothing where it is off"
       (let ((v (car vd2)) (lines (count-lines (cdr vd2) witness-line)))
-        (and (pair? v) (list (car v) (eq? 'execute (cadr v)) (> lines 0))))
-      (if witness-on? '(unknown #f #t) '(execute #f #f)))
+        (and (pair? v) (list (car v) (eq? 'execute (cadr v)) (> lines 0)
+                             (only-own-lines? (witness-dir-text vd2-witness) witness-line witness-on?))))
+      (if witness-on? '(unknown #f #t #t) '(execute #f #f #t)))
 
 ;; VD-5, THE WITNESS FIRES: a provider answering every writer with another
 ;; store's writer's discovery, under verdict-discoveries alone. The fixed line
@@ -461,8 +493,9 @@
 (define f1 (fresh-store "f1"))
 (define f2 (fresh-store "f2"))
 (rpc-dispatch (car f2) (list 'insert "--title" "longer") "test")
+(define vd5-witness (own-witness-dir "vd5"))
 (define vd5
-  (child-result (start-child! "vd5" "THEOURGIA_DEGENERACY=only:verdict-discoveries" vd5-child
+  (child-result (start-child! "vd5" (string-append "THEOURGIA_DEGENERACY=only:verdict-discoveries THEOURGIA_DEGENERACY_WITNESS='" vd5-witness "'") vd5-child
                               (list (car f1) (cdr f1) (given-file! (car f1) (cdr f1) "vd5") (car f2) (cdr f2)))))
 (printf "VD-5 the verdict ~s, the fixed line ~a times on the error port\n"
         (car vd5) (count-lines (cdr vd5) witness-line))
@@ -475,9 +508,10 @@
                  (count-lines (substring text i (string-length text)) line)))
           (else (loop (+ i 1))))))
 (define vd5-lines (lines-around (cdr vd5) "VD-5 between the two calls" witness-line))
-(want "VD-5 a provider answering from another store: the derivation answers the conservative interval and its guard prints the witness's line once; the verdict answers unknown and its call prints the line at least once"
-      (list (car vd5) (car vd5-lines) (and (integer? (cadr vd5-lines)) (>= (cadr vd5-lines) 1)))
-      (list (list (list (list (cdr f1) 0 #f)) 'unknown) 1 #t))
+(want "VD-5 a provider answering from another store: the derivation answers the conservative interval and its guard prints the witness's line once; the verdict answers unknown and its call prints the line at least once; the child's own degeneracy witness directory holds that line and no other"
+      (list (car vd5) (car vd5-lines) (and (integer? (cadr vd5-lines)) (>= (cadr vd5-lines) 1))
+            (only-own-lines? (witness-dir-text vd5-witness) witness-line #t))
+      (list (list (list (list (cdr f1) 0 #f)) 'unknown) 1 #t #t))
 
 (printf "== VD-7: the stores VD-1 left to the witness, on a cold index ==\n")
 ;; -> (<plain verdict> <provided verdict>), each on a COLD index: the index's

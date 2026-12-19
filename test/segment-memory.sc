@@ -507,6 +507,28 @@
 ;; delivers. This row shows the hazard without the degeneracy switch; under
 ;; the switch the first load raises at the consumer's call (the second
 ;; fixed line), the second load is not made, and the row is red by design.
+;; THAT VIOLATION IS MADE ON PURPOSE, so the first load runs with the console's
+;; error port captured and the degeneracy witness pointed at a directory of its
+;; own (THEOURGIA_DEGENERACY_WITNESS, restored after): its failure line must
+;; not begin a line of this file's output nor land in the directory the runner
+;; named, where either would count as this fixture's failure. The switch row
+;; judges both: the check's own line, once, and no other.
+;; -> the number of non-empty lines of TEXT that begin with PREFIX ("" counts
+;; every non-empty line)
+(define (count-prefixed text prefix)
+  (let loop ((lines (let split ((i 0) (start 0) (acc '()))
+                      (cond ((= i (string-length text)) (reverse (cons (substring text start i) acc)))
+                            ((char=? (string-ref text i) #\newline) (split (+ i 1) (+ i 1) (cons (substring text start i) acc)))
+                            (else (split (+ i 1) start acc)))))
+             (k 0))
+    (cond ((null? lines) k)
+          ((and (> (string-length (car lines)) 0)
+                (>= (string-length (car lines)) (string-length prefix))
+                (string=? (substring (car lines) 0 (string-length prefix)) prefix))
+           (loop (cdr lines) (+ k 1)))
+          (else (loop (cdr lines) k)))))
+(define shared-port (open-output-string))
+(define shared-witness (test-dir "segmem-shared-witness"))
 (define (actor-of-1 dir memory change?)
   (let ((ls (log-open-with-memory dir memory)) (got #f))
     (load-deliver! ls '() (lambda (w seg off seq ts actor deps payload)
@@ -517,16 +539,29 @@
     got))
 (let* ((dir (build! (test-dir "segmem-shared") #f))
        (memory (make-load-memory))
-       (first (caught (actor-of-1 dir memory #t)))
+       (first (let ((was (or (getenv "THEOURGIA_DEGENERACY_WITNESS") "")))
+                (putenv "THEOURGIA_DEGENERACY_WITNESS" shared-witness)
+                (let ((v (parameterize ((console-error-port shared-port)) (caught (actor-of-1 dir memory #t)))))
+                  (putenv "THEOURGIA_DEGENERACY_WITNESS" was)
+                  v)))
+       (shared-err (get-output-string shared-port))
+       (shared-witnessed (apply string-append
+                                (map (lambda (f) (call-with-input-file (string-append shared-witness "/" f) get-string-all))
+                                     (directory-list shared-witness))))
        (second (if (string? first) (caught (actor-of-1 dir memory #f)) 'not-loaded)))
   (want "NEVER (the hazard, not a contract): a consumer that changes the actor it is handed changes what a later load with the same memory delivers"
         (list first second)
         (list "agent:claude" "Xgent:claude"))
-  (want "under the degeneracy switch, a consumer that changes a value it was delivered is named as that, never as a replay that differs"
-        (if (degeneracy-active replay-scan) first 'switch-off)
+  (printf "the shared load's captured error port ~s, its witness directory ~s\n" shared-err shared-witnessed)
+  (want "under the degeneracy switch, a consumer that changes a value it was delivered is named as that, never as a replay that differs; the captured error port and the load's own witness directory each hold that check's failure line once and nothing else, and nothing where the switch is off"
+        (list (if (degeneracy-active replay-scan) first 'switch-off)
+              (map (lambda (text)
+                     (let ((line "FAIL degeneracy: replay-scan: a consumer changed a value it was delivered"))
+                       (list (count-prefixed text line) (count-prefixed text "FAIL") (count-prefixed text ""))))
+                   (list shared-err shared-witnessed)))
         (if (degeneracy-active replay-scan)
-            (list 'RAISED "degeneracy: a consumer changed a value it was delivered")
-            'switch-off)))
+            (list (list 'RAISED "a consumer changed a value it was delivered") '((1 1 1) (1 1 1)))
+            (list 'switch-off '((0 0 0) (0 0 0))))))
 
 (printf "\n~a failures\nrows: ~a\nsegment-memory complete\n" bad rows-run)
 (exit (if (= bad 0) 0 1))

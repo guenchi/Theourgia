@@ -94,6 +94,15 @@
   )
 
 (handlers
+  ("degeneracy.sc" (degeneracy-witness!) 1 guard
+   (#t)
+   conservative a
+   "a degeneracy violation's witness copy, under the switch only: a write into the witness directory that fails is dropped, the safe branch; what is lost is the extra copy, what stands is the printed failure line, one more failure line saying the witness could not be written, and the violation's raise, unchanged; no failed read becomes a value"
+   (e (#t (let ((port (console-error-port)))
+            (put-string port (string-append "\nFAIL degeneracy: the witness could not be written: "
+                                            (call-with-string-output-port (lambda (o) (write dir o)))
+                                            "\n"))
+            (flush-output-port port)))))
   ("degeneracy.sc" (degeneracy-announcing) 1 with-exception-handler
    any
    propagate a
@@ -1917,6 +1926,7 @@
   ((unix-socket-connect) c-close 1 escape "setsockopt raised: the socket is released and the condition re-raised")
   ((unix-socket-connect) c-close 2 escape "connect failed: the socket is released before the raise")
   ((close-unwritten-port!) close-port 1 checked "the close of a port Chez opened to create and never wrote: its failure raises unreadable-entry")
+  ((file-append-unrecorded!) close-port 1 checked "the close of the unrecorded append's port, after its one write: its failure raises to the caller (the degeneracy witness, whose guard drops the copy and says so)")
   ((overwrite-entry!) close-quietly 1 escape "the unwind after-thunk, only when the normal path did not reach its fd-close")
   ((overwrite-entry!) fd-close 1 checked "the normal path's close of the written descriptor: durable-error on failure")
   ((read-entry/errno) c-close 1 checked "through read-closing: checked on the normal path, quiet on an escape")

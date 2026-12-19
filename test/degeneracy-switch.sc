@@ -160,13 +160,13 @@
   (apply append (map (lambda (f) (map (lambda (n) (cons f n)) (names-used (string-append tree-dir "/" f))))
                      product-files)))
 (printf "DS-1 the uses: ~s\n" uses)
-(want "DS-1 the names the switch knows are exactly the names its uses carry, read from the tree's source, and there are fifteen uses"
+(want "DS-1 the names the switch knows are exactly the names its uses carry, read from the tree's source, and there are seventeen uses"
       (list (list-sort symbol-list<? (let dedupe ((ns (map cdr uses)) (out '()))
                                        (cond ((null? ns) out)
                                              ((memq (car ns) out) (dedupe (cdr ns) out))
                                              (else (dedupe (cdr ns) (cons (car ns) out))))))
             (length uses))
-      (list (list-sort symbol-list<? (degeneracy-known-checks)) 15))
+      (list (list-sort symbol-list<? (degeneracy-known-checks)) 17))
 
 ;; ---- DS-2, the two checks a gate leaves out, and their witnesses ----------
 (define witnesses
@@ -185,15 +185,35 @@
 
 ;; ---- the children ----------------------------------------------------------
 ;; -> (stdout-datum-or-#f . stderr text) of a child that expands PROGRAM with
-;; THEOURGIA_DEGENERACY set to SETTING (#f: unset)
-(define (child tag setting program)
+;; THEOURGIA_DEGENERACY set to SETTING (#f: unset).
+;; EVERY CHILD HAS A DEGENERACY WITNESS DIRECTORY OF ITS OWN (witness-dir-of
+;; TAG), never the one the runner named for this fixture: the children here
+;; violate on purpose, and the rows judge what each wrote there. WITNESS, when
+;; given, overrides it: 'unset runs the child without the variable, a string
+;; names the directory.
+(define (witness-dir-of tag) (string-append root "/" tag ".degeneracy-witness"))
+;; -> the environment words for a child's switch and witness
+(define (child-environment tag setting witness)
+  (let ((dir (if (pair? witness) (car witness) (witness-dir-of tag))))
+    (unless (pair? witness)
+      (system (string-append "rm -rf '" dir "' && mkdir -p '" dir "'")))
+    (string-append "env"
+                   (if setting "" " -u THEOURGIA_DEGENERACY")
+                   (if (eq? dir 'unset) " -u THEOURGIA_DEGENERACY_WITNESS" "")
+                   (if setting (string-append " THEOURGIA_DEGENERACY='" setting "'") "")
+                   (if (string? dir) (string-append " THEOURGIA_DEGENERACY_WITNESS='" dir "'") "")
+                   " ")))
+;; -> every line the child TAG wrote into its own witness directory, as one
+;; text, and the number of files there: (text . files)
+(define (witness-of tag)
+  (let* ((d (witness-dir-of tag)) (fs (if (file-directory? d) (directory-list d) '())))
+    (cons (apply string-append (map (lambda (f) (file-text (string-append d "/" f))) fs)) (length fs))))
+(define (child tag setting program . witness)
   (let ((script (string-append root "/" tag ".ss"))
         (out (string-append root "/" tag ".out"))
         (err (string-append root "/" tag ".err")))
     (call-with-output-file script (lambda (p) (for-each (lambda (f) (write f p) (newline p)) program)) 'replace)
-    (system (string-append (if setting
-                               (string-append "THEOURGIA_DEGENERACY='" setting "' ")
-                               "env -u THEOURGIA_DEGENERACY ")
+    (system (string-append (child-environment tag setting witness)
                            "scheme --script '" script "' > '" out "' 2> '" err "' < /dev/null"))
     (cons (guard (e (#t #f))
             (let ((x (read (open-string-input-port (file-text out))))) (if (eof-object? x) #f x)))
@@ -272,7 +292,7 @@
   (let ((script (string-append root "/" tag ".ss"))
         (out (string-append root "/" tag ".both")))
     (call-with-output-file script (lambda (p) (for-each (lambda (f) (write f p) (newline p)) program)) 'replace)
-    (system (string-append "THEOURGIA_DEGENERACY='" setting "' scheme --script '" script "' > '" out "' 2>&1 < /dev/null"))
+    (system (string-append (child-environment tag setting '()) "scheme --script '" script "' > '" out "' 2>&1 < /dev/null"))
     (file-text out)))
 ;; the child: a use of a check whose body raises a stand-in violation, inside
 ;; the caller's own guard, which swallows it
@@ -288,12 +308,13 @@
 (define ds6-off (child "raising-off" "only:replay-scan" raising-program))
 (printf "DS-6 reading: on ~s, its error port's failure lines ~a; off ~s, ~a\n"
         (car ds6-on) (lines-beginning (cdr ds6-on) "FAIL") (car ds6-off) (lines-beginning (cdr ds6-off) "FAIL"))
-(want "DS-6 the check on: its body ran and raised, the caller's guard received the same object, and the error port holds one line, the check's failure line, although the guard swallowed the raise"
-      (list (car ds6-on) (lines-beginning (cdr ds6-on) "FAIL") (lines-beginning (cdr ds6-on) stand-in-line))
-      '((#t #t) 1 1))
-(want "DS-6 the check off: the body did not run, nothing was raised, nothing was printed"
-      (list (car ds6-off) (cdr ds6-off))
-      '((#f #f) ""))
+(want "DS-6 the check on: its body ran and raised, the caller's guard received the same object, and the error port holds one line, the check's failure line, although the guard swallowed the raise; the child's own witness directory holds that line once, in one file"
+      (list (car ds6-on) (lines-beginning (cdr ds6-on) "FAIL") (lines-beginning (cdr ds6-on) stand-in-line)
+            (witness-of "raising-on"))
+      (list '(#t #t) 1 1 (cons (string-append stand-in-line "\n") 1)))
+(want "DS-6 the check off: the body did not run, nothing was raised, nothing was printed, nothing was written into the child's own witness directory"
+      (list (car ds6-off) (cdr ds6-off) (witness-of "raising-off"))
+      '((#f #f) "" ("" . 0)))
 (want "DS-6 a continuable raise in the body stays continuable: the outer handler's value comes back to the body"
       (car (child "continuable" "only:kept-prefix"
                   '((import (chezscheme) (theourgia degeneracy))
@@ -302,6 +323,9 @@
                       (lambda () (degeneracy-check kept-prefix (set! v (raise-continuable (make-warning))))))
                     (write v))))
       'outer-value)
+(want "DS-6 the continuable raise's child wrote its one failure line into its own witness directory"
+      (lines-beginning (car (witness-of "continuable")) "FAIL degeneracy: kept-prefix: ")
+      1)
 (want "DS-6 the failure line begins a line after an unfinished line on the other port: a child that writes text with no newline and then violates, its two ports in one file"
       (lines-beginning (merged-child "unfinished" "only:kept-prefix"
                                      '((import (chezscheme) (theourgia degeneracy))
@@ -310,6 +334,50 @@
                                        (guard (e (#t #f)) (degeneracy-check kept-prefix (assertion-violation 'stand-in "a stand-in violation")))))
                        "FAIL degeneracy: kept-prefix: a stand-in violation")
       1)
+;; ---- DS-8, the witness directory ---------------------------------------------
+;; The variable is read at the violation (degeneracy.sc): unset, nothing is
+;; written; naming a directory, the line goes into one file per process there;
+;; naming one that cannot be written, the violation is as it was and a second
+;; failure line says the copy was lost. Each child here has its own directory
+;; or none: no line of these reaches the runner's.
+;; the raising program, also writing what it reads of the variable
+(define raising-reading-program
+  (append (reverse (cdr (reverse raising-program)))
+          '((write (list ran (eq? got c) (getenv "THEOURGIA_DEGENERACY_WITNESS"))))))
+(define ds8-unset (child "witness-unset" "only:kept-prefix" raising-reading-program 'unset))
+(want "DS-8 the variable unset (the child reads #f for it): the violation prints its one line and raises the same object, as with it set, and has nowhere to write"
+      (list (car ds8-unset) (lines-beginning (cdr ds8-unset) "FAIL") (lines-beginning (cdr ds8-unset) stand-in-line))
+      '((#t #t #f) 1 1))
+;; a regular file where the directory should be: no file can be made under it,
+;; whoever runs the suite (a mode would not stop a superuser)
+(define ds8-blocked (string-append root "/witness-blocked-file"))
+(call-with-output-file ds8-blocked (lambda (p) (display "not a directory" p)) 'replace)
+(define ds8-unwritable (child "witness-unwritable" "only:kept-prefix" raising-program ds8-blocked))
+(printf "DS-8 reading: unwritable ~s, its error port's failure lines ~a\n"
+        (car ds8-unwritable) (lines-beginning (cdr ds8-unwritable) "FAIL"))
+(want "DS-8 the variable naming what cannot be written: the caller's guard receives the violation's own object, the check's failure line is printed, and one more failure line names the directory as a datum; the blocking file is unchanged"
+      (list (car ds8-unwritable)
+            (lines-beginning (cdr ds8-unwritable) "FAIL")
+            (lines-beginning (cdr ds8-unwritable) stand-in-line)
+            (lines-beginning (cdr ds8-unwritable)
+                             (string-append "FAIL degeneracy: the witness could not be written: "
+                                            (call-with-string-output-port (lambda (o) (write ds8-blocked o)))))
+            (file-text ds8-blocked))
+      '((#t #t) 2 1 1 "not a directory"))
+(define ds8-twice
+  (child "witness-twice" "only:kept-prefix"
+         '((import (chezscheme) (theourgia degeneracy))
+           (define (violate) (guard (e (#t #t)) (degeneracy-check kept-prefix (assertion-violation 'stand-in "a stand-in violation"))))
+           (violate)
+           (violate)
+           (write (get-process-id)))))
+(want "DS-8 two violations of one process: two lines of one file, named by the process id"
+      (let* ((d (witness-dir-of "witness-twice")) (fs (if (file-directory? d) (directory-list d) '())))
+        (list fs
+              (lines-beginning (car (witness-of "witness-twice")) "FAIL degeneracy: kept-prefix: a stand-in violation")
+              (lines-beginning (car (witness-of "witness-twice")) "FAIL")))
+      (list (list (number->string (or (car ds8-twice) -1))) 2 2))
+
 (want "DS-6 off, a use expands to what it expanded to before the line: the expansion of the use equals that of (if #f #f), with the switch unset and with the check off"
       (map (lambda (setting)
              (car (child (string-append "expansion-" (or setting "unset")) setting
@@ -365,12 +433,12 @@
        product-files))
 (printf "DS-7 reading (file, checks used, uses whose body or a procedure it calls names an error port): ~s\n"
         (filter (lambda (e) (or (pair? (cadr e)) (pair? (caddr e)))) ds7))
-(want "DS-7 every known check but replay-scan is carried by a degeneracy-check use, replay-scan by degeneracy-value, and no degeneracy-check body nor a procedure it calls names an error port"
+(want "DS-7 every known check is carried by a degeneracy-check use (replay-scan's two in its replay comparison, which degeneracy-value chooses), and no degeneracy-check body nor a procedure it calls names an error port"
       (let ((used (apply append (map cadr ds7))))
         (list (list-sort symbol-list<?
                          (filter (lambda (n) (not (memq n used))) (degeneracy-known-checks)))
               (apply append (map caddr ds7))))
-      '((replay-scan) ()))
+      '(() ()))
 
 (system (string-append "rm -rf '" root "'"))
 (printf "\n~a failures\nrows: ~a\ndegeneracy-switch complete\n" bad rows-run)
