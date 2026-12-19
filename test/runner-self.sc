@@ -207,6 +207,15 @@
     ;; A FIXTURE THAT COUNTS ROWS, which the empty table does not list.
     (scheme-fixture "rowsy" "(printf \"ok one~%rows: 1~%\")\n")
     (cons "red.sc" "(import (chezscheme))\n(printf \"1 failures~%red complete~%\")\n")
+    ;; A LONE FAILURE LINE: counters 0 and the sentinel present, and one line
+    ;; on the error port beginning FAIL, after an unfinished line on the other
+    ;; port, as degeneracy-check writes one (degeneracy.sc)
+    (cons "failline.sc"
+          (string-append
+            "(import (chezscheme))\n"
+            "(display \"unfinished, no newline\")\n(flush-output-port (current-output-port))\n"
+            "(let ((p (console-error-port))) (put-string p \"\\nFAIL degeneracy: stand-in: a line alone\\n\") (flush-output-port p))\n"
+            "(printf \"~%0 failures~%failline complete~%\")\n"))
     ;; TWO FIXTURES THAT DEFINE want: one evaluates the expected value bare,
     ;; one through the guard (expected.ss). The runner names the first and not
     ;; the second.
@@ -1402,6 +1411,18 @@
     (want "RS-R a run with a red fixture and an unguarded one prints both refusals, the red one first, and exits with its code"
           (list done (and red #t) (and unguarded #t) (and red unguarded (< red unguarded)) (rc-of c))
           '(#t #t #t #t 2))))
+
+(printf "== RS-H: a lone failure line makes a fixture red ==\n")
+;; NOTHING BUT THE LINE: the fixture's counters say 0 and its sentinel is
+;; there; the one line beginning FAIL, written on its error port after an
+;; unfinished line on its output, is what makes it red. A violation that a
+;; verb's guard turned into an answer is red through this alone.
+(let ((c (inner! '("ok.py" "failline.sc"))))
+  (start! c)
+  (let ((done (finished? c 120)))
+    (want "RS-H a fixture with counters 0, its sentinel, and one FAIL line on its error port after an unfinished line is red, and the run refuses with code 2"
+          (list done (and (line-with c "RED failline") #t) (rc-of c))
+          '(#t #t 2))))
 
 (printf "== RS-S: a root a shell would split is refused before anything is made from it ==\n")
 ;; A ROOT HOLDING A SPACE: unquoted, `rm -rf <d>/a b` removes <d>/a, the

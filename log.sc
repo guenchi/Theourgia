@@ -1314,11 +1314,11 @@
   (degeneracy-definitions
     ;; A PROVIDED DISCOVERY AGAINST A FRESH ONE (verdict-discoveries): every
     ;; field of the record, through its type, so a field added later is
-    ;; compared too; a difference prints one fixed line naming the writer and
-    ;; the field, then raises. The line is written first because the verdict's
-    ;; routes guard what they call (uncertain-derived answers the conservative
-    ;; interval on any raise, request-verdict answers unknown): a raise alone
-    ;; would read as a refusal, the line reads as what it is.
+    ;; compared too; a difference raises, naming the writer and the field.
+    ;; The verdict's routes guard what they call (uncertain-derived answers
+    ;; the conservative interval on any raise, request-verdict answers
+    ;; unknown), so degeneracy-check writes the line before they see it: a
+    ;; raise alone would read as a refusal, the line reads as what it is.
     (define (discovery-compare! store writer provided context)
       (let* ((fresh (discover-prefix store writer context))
              (rtd (record-rtd provided))
@@ -1327,12 +1327,9 @@
           (when (< i (vector-length names))
             (let ((get (record-accessor rtd i)))
               (unless (equal? (opened (get provided)) (opened (get fresh)))
-                (let ((port (console-error-port)))
-                  (fprintf port "~a: writer ~s field ~s\n" provided-differs-line writer (vector-ref names i))
-                  (flush-output-port port))
                 (assertion-violation 'degeneracy provided-differs-line writer (vector-ref names i)))
               (loop (+ i 1)))))))
-    (define provided-differs-line "degeneracy: a provided discovery differs from a fresh one")
+    (define provided-differs-line "a provided discovery differs from a fresh one")
     (define replay-differs-line "degeneracy: a replay differs from scan-segment of the same bytes")
     (define consumer-changed-line "degeneracy: a consumer changed a value it was delivered")
     (define (opened x)

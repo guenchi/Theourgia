@@ -47,7 +47,9 @@
 ;;         copy of the library whose state-sibling-last-ord answers one past
 ;;         the last sibling's ord, raises "the siblings differ from the
 ;;         outline's"; the copy is shown mutated first, and the same child
-;;         against the copy unmutated answers ok
+;;         against the copy unmutated answers ok. The verb's guard makes the
+;;         raise an error answer; the child's error port, read here as text,
+;;         holds degeneracy-check's failure line for it all the same
 ;;
 ;; THE STAND-INS' LIMIT: SR-0 to SR-2 see the reference's TEXT, evaluated over
 ;; block lists this fixture makes with stand-ins for reduction-blocks and the
@@ -369,13 +371,14 @@
 (printf "SR-4 reading: control rc ~a out ~s; mutant rc ~a, the line in its answer ~a, on its error port ~a\n"
         (car control) (cadr control) (car refused)
         (has-substring? (cadr refused) refusal-line) (has-substring? (caddr refused) refusal-line))
-(want "SR-4 the check still refuses: the copy is mutated in that one place (the source holds the line once, the copy not at all and the mutated line once), the control child answers ok, and the mutant child does not answer ok and says the siblings differ from the outline's"
+(want "SR-4 the check still refuses: the copy is mutated in that one place (the source holds the line once, the copy not at all and the mutated line once), the control child answers ok, and the mutant child does not answer ok, says the siblings differ from the outline's in its answer, and writes the check's failure line on its error port although the verb's guard made the raise an answer"
       (list applied
             (let ((d (guard (e (#t 'UNREADABLE)) (read (open-string-input-port (cadr control)))))) (and (pair? d) (car d)))
             (let ((d (guard (e (#t 'UNREADABLE)) (read (open-string-input-port (cadr refused))))))
-              (and (not (and (pair? d) (eq? (car d) 'ok)))
-                   (or (has-substring? (cadr refused) refusal-line) (has-substring? (caddr refused) refusal-line)))))
-      '((1 0 1) ok #t))
+              (not (and (pair? d) (eq? (car d) 'ok))))
+            (has-substring? (cadr refused) refusal-line)
+            (has-substring? (caddr refused) (string-append "FAIL degeneracy: sibling-order: " refusal-line)))
+      '((1 0 1) ok #t #t #t))
 
 (system (string-append "rm -rf " (quoted root)))
 (printf "\n~a failures\nrows: ~a\nstructure-reference complete\n" bad rows-run)

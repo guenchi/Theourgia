@@ -30,6 +30,17 @@
 ;;         expansion, naming what they refuse
 ;;   DS-5  one check on and another off: degeneracy-active and
 ;;         degeneracy-value answer by name
+;;   DS-6  a violation is a failure line whatever the caller does: a body
+;;         that raises, in a child, writes `FAIL degeneracy: <check>: ...` on
+;;         the console's error port although the caller's guard swallows the
+;;         raise, the guard receiving the same object; a continuable raise
+;;         stays continuable; the line begins a line after an unfinished line
+;;         on the other port; off, nothing runs or prints, and a use expands as
+;;         (if #f #f) does
+;;   DS-7  the library's checks read as forms: every known name but
+;;         replay-scan is carried by a degeneracy-check use, and no such body
+;;         nor a procedure it calls in its file names an error port (one line
+;;         per violation, the macro's)
 ;;
 ;; The children run from this tree's library path, as this process does; each
 ;; writes its answer on stdout, and a refusal is read from stderr.
@@ -241,6 +252,123 @@
                                  (let ((ran #f)) (degeneracy-check kept-prefix (set! ran #t)) ran)
                                  (let ((ran #f)) (degeneracy-check replay-scan (set! ran #t)) ran))))))
       '(#t #t #f on off #f #t))
+
+;; ---- DS-6, a violation is a failure line whatever the caller does ----------
+;; A CHILD'S FAILURE LINE IS READ HERE AS TEXT, NEVER COPIED INTO THIS FILE'S
+;; OUTPUT: it begins FAIL, and the runner would count it as this fixture's.
+;; -> the number of lines of TEXT that begin with PREFIX
+(define (lines-beginning text prefix)
+  (let ((n (string-length prefix)))
+    (let loop ((i 0) (start #t) (k 0))
+      (cond ((>= i (string-length text)) k)
+            ((and start (<= (+ i n) (string-length text)) (string=? (substring text i (+ i n)) prefix))
+             (loop (+ i 1) #f (+ k 1)))
+            (else (loop (+ i 1) (char=? (string-ref text i) #\newline) k))))))
+;; -> (stdout-datum-or-#f . text) of a child whose two ports go to ONE file,
+;; as a fixture's do under the runner
+(define (merged-child tag setting program)
+  (let ((script (string-append root "/" tag ".ss"))
+        (out (string-append root "/" tag ".both")))
+    (call-with-output-file script (lambda (p) (for-each (lambda (f) (write f p) (newline p)) program)) 'replace)
+    (system (string-append "THEOURGIA_DEGENERACY='" setting "' scheme --script '" script "' > '" out "' 2>&1 < /dev/null"))
+    (file-text out)))
+;; the child: a use of a check whose body raises a stand-in violation, inside
+;; the caller's own guard, which swallows it
+(define raising-program
+  '((import (chezscheme) (theourgia degeneracy))
+    (define c (condition (make-assertion-violation) (make-message-condition "a stand-in violation")
+                         (make-irritants-condition (list 1 "two"))))
+    (define ran #f)
+    (define got (guard (e (#t e)) (degeneracy-check kept-prefix (set! ran #t) (raise c)) 'nothing-raised))
+    (write (list ran (eq? got c)))))
+(define stand-in-line "FAIL degeneracy: kept-prefix: a stand-in violation 1 \"two\"")
+(define ds6-on (child "raising-on" "only:kept-prefix" raising-program))
+(define ds6-off (child "raising-off" "only:replay-scan" raising-program))
+(printf "DS-6 reading: on ~s, its error port's failure lines ~a; off ~s, ~a\n"
+        (car ds6-on) (lines-beginning (cdr ds6-on) "FAIL") (car ds6-off) (lines-beginning (cdr ds6-off) "FAIL"))
+(want "DS-6 the check on: its body ran and raised, the caller's guard received the same object, and the error port holds one line, the check's failure line, although the guard swallowed the raise"
+      (list (car ds6-on) (lines-beginning (cdr ds6-on) "FAIL") (lines-beginning (cdr ds6-on) stand-in-line))
+      '((#t #t) 1 1))
+(want "DS-6 the check off: the body did not run, nothing was raised, nothing was printed"
+      (list (car ds6-off) (cdr ds6-off))
+      '((#f #f) ""))
+(want "DS-6 a continuable raise in the body stays continuable: the outer handler's value comes back to the body"
+      (car (child "continuable" "only:kept-prefix"
+                  '((import (chezscheme) (theourgia degeneracy))
+                    (define v #f)
+                    (with-exception-handler (lambda (c) 'outer-value)
+                      (lambda () (degeneracy-check kept-prefix (set! v (raise-continuable (make-warning))))))
+                    (write v))))
+      'outer-value)
+(want "DS-6 the failure line begins a line after an unfinished line on the other port: a child that writes text with no newline and then violates, its two ports in one file"
+      (lines-beginning (merged-child "unfinished" "only:kept-prefix"
+                                     '((import (chezscheme) (theourgia degeneracy))
+                                       (display "unfinished, no newline")
+                                       (flush-output-port (current-output-port))
+                                       (guard (e (#t #f)) (degeneracy-check kept-prefix (assertion-violation 'stand-in "a stand-in violation")))))
+                       "FAIL degeneracy: kept-prefix: a stand-in violation")
+      1)
+(want "DS-6 off, a use expands to what it expanded to before the line: the expansion of the use equals that of (if #f #f), with the switch unset and with the check off"
+      (map (lambda (setting)
+             (car (child (string-append "expansion-" (or setting "unset")) setting
+                         '((import (chezscheme) (theourgia degeneracy))
+                           (write (equal? (expand '(degeneracy-check kept-prefix (display "ran")))
+                                          (expand '(if #f #f))))))))
+           (list #f "only:replay-scan"))
+      '(#t #t))
+
+;; ---- DS-7, the library's checks read as forms --------------------------------
+;; Every known name but replay-scan is carried by a degeneracy-check use, and
+;; replay-scan by degeneracy-value; and NO PROCEDURE A degeneracy-check BODY
+;; CALLS, defined in the same file, names an error port: the macro writes the
+;; one line a violation gets, and a compare procedure that printed for itself
+;; would make it two.
+;; -> ((name . body-forms) ...) of every (define (name ...) body ...) in FORMS, at any depth
+(define (definitions-in forms)
+  (let walk ((x forms) (out '()))
+    (cond ((not (pair? x)) out)
+          ((and (eq? (car x) 'define) (pair? (cdr x)) (pair? (cadr x)) (symbol? (caadr x)) (list? (cddr x)))
+           (walk (cddr x) (cons (cons (caadr x) (cddr x)) out)))
+          (else (walk (cdr x) (walk (car x) out))))))
+;; -> ((name . body-forms) ...) of every (degeneracy-check name body ...) in FORMS
+(define (check-uses-in forms)
+  (let walk ((x forms) (out '()))
+    (cond ((not (pair? x)) out)
+          ((and (eq? (car x) 'degeneracy-check) (pair? (cdr x)) (symbol? (cadr x)) (list? (cddr x)))
+           (cons (cons (cadr x) (cddr x)) out))
+          (else (walk (cdr x) (walk (car x) out))))))
+(define (symbols-in x)
+  (cond ((symbol? x) (list x)) ((pair? x) (append (symbols-in (car x)) (symbols-in (cdr x)))) (else '())))
+(define error-port-names '(console-error-port current-error-port))
+(define (file-forms path)
+  (call-with-input-file path
+    (lambda (p) (let loop ((acc '())) (let ((x (read p))) (if (eof-object? x) (reverse acc) (loop (cons x acc))))))))
+(define ds7
+  (map (lambda (f)
+         (let* ((forms (file-forms (string-append tree-dir "/" f)))
+                (defs (definitions-in forms))
+                (uses (check-uses-in forms)))
+           (list f
+                 (map car uses)
+                 (filter values
+                         (map (lambda (u)
+                                (let* ((called (symbols-in (cdr u)))
+                                       (printing (filter (lambda (n)
+                                                           (let ((d (assq n defs)))
+                                                             (and d (exists (lambda (s) (memq s error-port-names)) (symbols-in (cdr d))))))
+                                                         called)))
+                                  (and (or (pair? printing) (exists (lambda (s) (memq s error-port-names)) called))
+                                       (cons (car u) printing))))
+                              uses)))))
+       product-files))
+(printf "DS-7 reading (file, checks used, uses whose body or a procedure it calls names an error port): ~s\n"
+        (filter (lambda (e) (or (pair? (cadr e)) (pair? (caddr e)))) ds7))
+(want "DS-7 every known check but replay-scan is carried by a degeneracy-check use, replay-scan by degeneracy-value, and no degeneracy-check body nor a procedure it calls names an error port"
+      (let ((used (apply append (map cadr ds7))))
+        (list (list-sort symbol-list<?
+                         (filter (lambda (n) (not (memq n used))) (degeneracy-known-checks)))
+              (apply append (map caddr ds7))))
+      '((replay-scan) ()))
 
 (system (string-append "rm -rf '" root "'"))
 (printf "\n~a failures\nrows: ~a\ndegeneracy-switch complete\n" bad rows-run)

@@ -181,9 +181,19 @@
       '(#t #f))
 ;; THE CONTROL: only the provided arm's index changes (its frames placed
 ;; quarantined in a valid checkpoint), and the comparison must read it.
+;; UNDER THE SWITCH the provided arm's verdict is a write session's, so
+;; index-fork sees the records this control placed quarantined inside the
+;; delivered cut and writes its failure line (degeneracy.sc): a violation made
+;; on purpose. The console's error port is captured around the call and its
+;; text printed as a datum, so the line never begins a line of this file's
+;; output, where the runner would count it as this fixture's failure.
 (define vd1c-moved (box 0))
-(define vd1c (both-verdicts (car a) (cdr a) "RAN" (lambda () (set-box! vd1c-moved (requarantined-index! (car a))))))
-(printf "VD-1c the control: ~s frames placed quarantined; plain ~s, provided ~s\n" (unbox vd1c-moved) (car vd1c) (cadr vd1c))
+(define vd1c-port (open-output-string))
+(define vd1c
+  (parameterize ((console-error-port vd1c-port))
+    (both-verdicts (car a) (cdr a) "RAN" (lambda () (set-box! vd1c-moved (requarantined-index! (car a)))))))
+(printf "VD-1c the control: ~s frames placed quarantined; plain ~s, provided ~s; its error port ~s\n"
+        (unbox vd1c-moved) (car vd1c) (cadr vd1c) (get-output-string vd1c-port))
 (want "VD-1c CONTROL: with only the provided arm's index changed, the two verdicts differ (the comparison sees the index)"
       (list (> (unbox vd1c-moved) 0) (same? vd1c) (eq? 'execute (car (car vd1c))))
       '(#t #f #f))
@@ -406,13 +416,17 @@
           (call-with-output-file vd2-release (lambda (p) (display "go" p)) 'replace)
           (child-result ps))
         (cons (list 'never-held) (cdr (child-result ps))))))
+;; THE WITNESS'S LINE as degeneracy-check writes it (degeneracy.sc): a line
+;; the runner counts as a failure, which is why a child's error port is read
+;; here as text and counted, never copied into this file's output
+(define witness-line "FAIL degeneracy: verdict-discoveries: a provided discovery differs from a fresh one")
 (printf "VD-2 the verdict with the session's discoveries and the plain one, after a lockless torn tail: ~s; the witness's line ~a times\n"
-        (car vd2) (count-lines (cdr vd2) "degeneracy: a provided discovery differs from a fresh one"))
+        (car vd2) (count-lines (cdr vd2) witness-line))
 ;; UNDER THE SWITCH the child (which inherits it) compares the session's
 ;; discovery with a fresh one, sees the torn tail the session missed, prints its
 ;; line and refuses: the witness pins the premise's limit where it is on.
 (want "VD-2 a torn tail written without the lock at after-discovery: the session's discoveries (taken before it) say execute and a fresh discovery does not; under the switch the witness sees the difference, says so on the error port, and the verdict is unknown"
-      (let ((v (car vd2)) (lines (count-lines (cdr vd2) "degeneracy: a provided discovery differs from a fresh one")))
+      (let ((v (car vd2)) (lines (count-lines (cdr vd2) witness-line)))
         (and (pair? v) (list (car v) (eq? 'execute (cadr v)) (> lines 0))))
       (if witness-on? '(unknown #f #t) '(execute #f #f)))
 
@@ -445,7 +459,7 @@
   (child-result (start-child! "vd5" "THEOURGIA_DEGENERACY=only:verdict-discoveries" vd5-child
                               (list (car f1) (cdr f1) (given-file! (car f1) (cdr f1) "vd5") (car f2) (cdr f2)))))
 (printf "VD-5 the verdict ~s, the fixed line ~a times on the error port\n"
-        (car vd5) (count-lines (cdr vd5) "degeneracy: a provided discovery differs from a fresh one"))
+        (car vd5) (count-lines (cdr vd5) witness-line))
 ;; -> (<lines before the marker> <lines after it>) of the witness's fixed line
 (define (lines-around text marker line)
   (let loop ((i 0))
@@ -454,7 +468,7 @@
            (list (count-lines (substring text 0 i) line)
                  (count-lines (substring text i (string-length text)) line)))
           (else (loop (+ i 1))))))
-(define vd5-lines (lines-around (cdr vd5) "VD-5 between the two calls" "degeneracy: a provided discovery differs from a fresh one"))
+(define vd5-lines (lines-around (cdr vd5) "VD-5 between the two calls" witness-line))
 (want "VD-5 a provider answering from another store: the derivation answers the conservative interval and its guard prints the witness's line once; the verdict answers unknown and its call prints the line at least once"
       (list (car vd5) (car vd5-lines) (and (integer? (cadr vd5-lines)) (>= (cadr vd5-lines) 1)))
       (list (list (list (list (cdr f1) 0 #f)) 'unknown) 1 #t))

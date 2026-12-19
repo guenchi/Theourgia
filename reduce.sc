@@ -64,7 +64,7 @@
           reduction? reduction-state reduction-overlay? reduction-overlay-set!
           view-facts-set! view-hidden-holder deleted-in-working-refusal)
   (import (rnrs base) (rnrs control) (rnrs lists) (rnrs sorting)
-          (only (chezscheme) make-parameter fprintf console-error-port flush-output-port)
+          (only (chezscheme) make-parameter)
           (rnrs records syntactic) (rnrs hashtables) (rnrs arithmetic fixnums)
           (rnrs unicode) (rnrs io simple)
           (only (rnrs io ports) call-with-string-output-port)
@@ -3522,17 +3522,14 @@
           (unless (equal? expected answer)
             (assertion-violation 'degeneracy "the sibling list differs from the outline's" parent answer expected))))
       ;; the children as code-children read them before: state-outline's rows
-      ;; under PARENT, in row order. A difference is printed on the error port
-      ;; before it raises, so a caller's guard cannot make it a refusal only.
+      ;; under PARENT, in row order. A difference raises; degeneracy-check
+      ;; writes its line before any guard of the caller sees it.
       (define (children-list-compare r parent answer)
         (let ((expected (map caddr (filter (lambda (row) (equal? (car row) parent)) (state-outline r))))
               (ids (map cdr answer)))
           (unless (equal? expected ids)
-            (let ((port (console-error-port)))
-              (fprintf port "~a: parent ~s\n" children-differs-line parent)
-              (flush-output-port port))
             (assertion-violation 'degeneracy children-differs-line parent ids expected))))
-      (define children-differs-line "degeneracy: a children list differs from the outline's")
+      (define children-differs-line "a children list differs from the outline's")
       (define (sibling-compare r parent after answer)
         (work! 'reference-question 1)
         (let* ((sibs (siblings-recomputed r parent))

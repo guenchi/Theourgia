@@ -171,7 +171,10 @@
 (define plain-switch "env -u THEOURGIA_DEGENERACY")
 (define witness-switch "THEOURGIA_DEGENERACY=only:index-fork")
 (define witness-known? (and (memq 'index-fork (degeneracy-known-checks)) #t))
-(define index-fork-line "degeneracy: a record filed quarantined is within the delivered cut")
+;; the witness's line as degeneracy-check writes it (degeneracy.sc): a line
+;; the runner counts as a failure, read here from a child's error port as
+;; text and counted, never copied into this file's output
+(define index-fork-line "FAIL degeneracy: index-fork: a record filed quarantined is within the delivered cut")
 
 ;; THE CHILD: a write session that holds after its discovery (the parent
 ;; changes the quarantine file meanwhile), then, per tracked request, the

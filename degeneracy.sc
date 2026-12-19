@@ -143,13 +143,60 @@
         ((_ form ...) (if (pair? degeneracy-on) #'(begin form ...) #'(begin))))))
 
   ;; (degeneracy-check <name> <expression> ...): evaluated for effect when the
-  ;; check <name> is on
+  ;; check <name> is on.
+  ;;
+  ;; A CONDITION LEAVING THE EXPRESSIONS IS A RED LINE WHATEVER THE CALLER
+  ;; DOES WITH IT. The verbs guard what they call (rpc-dispatch answers a raise
+  ;; as an error answer, the verdict's routes as a conservative one), so a
+  ;; violation raised alone reads as an ordinary refusal. Here, in the one
+  ;; place every check passes through, the condition is first written on the
+  ;; console's error port as a line the runner counts as a failure (a line
+  ;; beginning FAIL, run-fixtures.sh), and then passed on unchanged: the same
+  ;; object, by raise-continuable, so a continuable raise stays continuable
+  ;; and a guard outside receives what it received before. Anything raised
+  ;; there counts, a file error while a reference is computed too: the body
+  ;; runs only under the switch, so it is a raise the product alone would not
+  ;; have made. The check's name is written into the handler by the
+  ;; expansion, not looked up through a parameter: a parameter is shared by
+  ;; the actors of one scheduler, and a body can yield (its file I/O does).
+  ;; Off, the use expands to the same `(if #f #f)` as before.
   (define-syntax degeneracy-check
     (lambda (x)
       (syntax-case x ()
         ((_ name e ...)
          (identifier? #'name)
-         (if (degeneracy-named-on? x #'name) #'(begin e ... (if #f #f)) #'(if #f #f))))))
+         (if (degeneracy-named-on? x #'name)
+             #'(begin (degeneracy-announcing 'name (lambda () e ... (if #f #f))) (if #f #f))
+             #'(if #f #f))))))
+
+  ;; -> THUNK's value; a condition raised in it is announced as check NAME's
+  ;; and passed on (degeneracy-check above)
+  (define (degeneracy-announcing name thunk)
+    (with-exception-handler
+      (lambda (c) (degeneracy-announce! name c) (raise-continuable c))
+      thunk))
+
+  ;; THE LINE: a newline first, so it begins a line whatever the process's
+  ;; other port left unfinished where the two are merged into one output;
+  ;; then `FAIL degeneracy: <check>: <message> <irritant> ...`, the irritants
+  ;; written, any newline in it made a space, so one violation is one line;
+  ;; then a newline and a flush. A raised object that is not a condition with
+  ;; a message is written in the message's place.
+  (define (degeneracy-announce! name c)
+    (let* ((text (call-with-string-output-port
+                   (lambda (o)
+                     (display "FAIL degeneracy: " o)
+                     (display name o)
+                     (display ": " o)
+                     (if (and (condition? c) (message-condition? c))
+                         (display (condition-message c) o)
+                         (write c o))
+                     (when (and (condition? c) (irritants-condition? c))
+                       (for-each (lambda (i) (display " " o) (write i o)) (condition-irritants c))))))
+           (line (list->string (map (lambda (ch) (if (char=? ch #\newline) #\space ch)) (string->list text))))
+           (port (console-error-port)))
+      (put-string port (string-append "\n" line "\n"))
+      (flush-output-port port)))
 
   ;; (degeneracy-value <name> <on> <off>): <on> when the check is on; the other
   ;; is not compiled
