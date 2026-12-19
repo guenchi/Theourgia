@@ -1493,6 +1493,13 @@
 ;; library's own export; a command a child program runs (the child's own
 ;; guard, if it is a program of this directory, is read here as a file); the
 ;; python fixtures; a primitive bound under another name by an import's rename.
+;; IT READS NAMES, NOT BINDINGS: it assumes the standard bindings of the
+;; keywords it trusts (quote, lambda, case-lambda, syntax-rules, define,
+;; define-syntax) and of the shell primitives' names. A file that rebinds one
+;; of them (a helper with (define quote system), then (quote "true")), or a
+;; program that includes a helper under an import that renames or excludes
+;; one, is not seen. The helper row is for the mistake, a helper that grows a
+;; top-level call, not for a helper written to defeat it.
 (define shell-primitives '(system process open-process-ports))
 (define (forms-of file)
   (guard (e (#t 'unreadable))
@@ -1567,7 +1574,7 @@
 (want "RS-S5 every program of this directory that names a shell primitive has the include as its first top-level form after its imports, so it runs the guard before any form of its own (the files that do not, or do not read)"
       (unguarded-in ".")
       '())
-(want "RS-S5 no included helper that names a shell primitive runs anything at its include: every top-level form one of the inert shapes (the helpers with another form)"
+(want "RS-S5 every top-level form of an included helper that names a shell primitive is one of the inert shapes, read by name (the helpers with another form)"
       (running-helpers-in ".")
       '())
 ;; ITS CONTROLS, each a small file it reads: a program that shells with the
