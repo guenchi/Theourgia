@@ -37,6 +37,25 @@ particular version, and cannot be repeated. Point it at a directory
 holding `theourgia/` and `igropyr/` at known commits, and record which
 ones beside the reading.
 
+**A path the suite takes from outside may hold only letters, digits and
+`/ . - _`.** The fixtures build shell commands such as `rm -rf <root>`
+unquoted, so a space, a quote or a `$` in a path would be split or expanded
+by the shell, and `rm -rf` would reach a directory beside the one meant.
+The runner and every fixture check those paths before any command is built
+from them: the test root and the socket root, the library directory
+(`THEOURGIA_LIBDIR`, and each entry of `CHEZSCHEMELIBDIRS` and
+`CHEZSCHEMELIBEXTS`), the other directories a fixture is handed
+(`THEOURGIA_HOME`, `THEOURGIA_RUN`, `THEOURGIA_BASE_LIBDIR`, `TMPDIR`, the
+opt-in stores and volume), the current directory and the fixture's own
+path. One that holds anything else stops the run, or the fixture run alone,
+with exit code 2 and a line naming the source and the character:
+
+    REFUSING: THEOURGIA_TEST_ROOT may use only letters, digits, / . - and _ (it holds ' '): /tmp/my run
+
+A fixture writes the character as Scheme does (`#\space`). Put the
+checkout, and `THEOURGIA_TEST_ROOT` if you set one, under paths that fit.
+A letter beyond ASCII is accepted: no shell splits on one.
+
 ## A design that loads at run time needs a reading in each shipped form
 
 NEVER: **Two forms, two cells.** This tree runs from source in development
