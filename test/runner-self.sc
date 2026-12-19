@@ -256,6 +256,10 @@
         "(define d (getenv \"THEOURGIA_DEGENERACY_WITNESS\"))\n"
         "(call-with-output-file (string-append d \"/1\") (lambda (p) (display \"FAIL degeneracy: stand-in: unread\\n\" p)))\n"
         "(system (string-append \"chmod 000 '\" d \"/1'\"))\n"))
+    ;; witnesscount: one witness line, which a grep shim (RS-W count) then
+    ;; refuses to count.
+    (scheme-fixture "witnesscount"
+      "(call-with-output-file (string-append (getenv \"THEOURGIA_DEGENERACY_WITNESS\") \"/1\") (lambda (p) (display \"FAIL degeneracy: stand-in: uncounted\\n\" p)))\n")
     ;; late1 leaves the path of its directory under the run root; late2, run
     ;; after it, writes a failure line into THAT directory -- a line arriving
     ;; after late1 ended -- and says whether its own directory is another.
@@ -1558,6 +1562,40 @@
     (want "RS-W the summary names the fixtures with witness lines, with the count or UNREAD"
           summary
           "witness lines: 2 fixture(s) in: witnessred(1) witnessunread(UNREAD)")))
+
+(printf "== RS-W count: a count that fails is UNREAD, not an empty witness ==\n")
+;; THE COUNT'S OWN READ FAILS: a grep first on the inner run's PATH exits 2
+;; when its last argument is witnesscount's witness text (the runner's count
+;; of it), leaving a mark, and execs the real grep for every other call, so
+;; no other grep of the runner is touched. The fixture left one line; the
+;; runner must say UNREAD, never count it as none.
+(let* ((c (inner! '("ok.py" "witnesscount.sc")))
+       (shim (string-append root "/shim-grep"))
+       (mark (string-append shim "/called"))
+       (real (begin (sh "command -v grep > " root "/real-grep")
+                    (let ((t (slurp (string-append root "/real-grep"))))
+                      (if (and (> (string-length t) 0)
+                               (char=? #\newline (string-ref t (- (string-length t) 1))))
+                          (substring t 0 (- (string-length t) 1))
+                          t)))))
+  (sh "mkdir -p " shim)
+  (spit! (string-append shim "/grep")
+         (string-append "#!/bin/sh\n"
+                        "last=; for a in \"$@\"; do last=$a; done\n"
+                        "case \"$last\" in */witness/witnesscount.text) : > " mark "; exit 2;; esac\n"
+                        "exec " real " \"$@\"\n"))
+  (sh "chmod +x " shim "/grep")
+  (start! c #f #f shim)
+  (let ((done (finished? c 120)))
+    (want "CONTROL RS-W count the run finished, the real grep was found, and the shim was called for witnesscount's witness text"
+          (list done (> (string-length real) 0) (file-exists? mark))
+          '(#t #t #t))
+    (want "RS-W count a witness whose lines cannot be counted is UNREAD: the fixture is red with witness=UNREAD, the runner says why, and the summary names it"
+          (list (and (line-with c "RED witnesscount" "witness=UNREAD") #t)
+                (and (line-with c "WITNESS UNREAD for witnesscount: its lines could not be counted") #t)
+                (and (line-with c "witness lines: 1 fixture(s) in: witnesscount(UNREAD)") #t)
+                (rc-of c))
+          '(#t #t #t 2))))
 
 (printf "== RS-S: a root a shell would split is refused before anything is made from it ==\n")
 ;; A ROOT HOLDING A SPACE: unquoted, `rm -rf <d>/a b` removes <d>/a, the

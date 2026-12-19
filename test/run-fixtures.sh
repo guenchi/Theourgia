@@ -1174,6 +1174,10 @@ for f in *.sc *.py; do
   # could not be made, or a file or directory in it that cannot be read,
   # makes the fixture red with witness=UNREAD: absence of readable lines is
   # not evidence that none was written. A copy that fails says NOT KEPT.
+  # AND THE COUNT ENDS IN ONE TEST: whatever fails on the way, what is not a
+  # number at the end is UNREAD. The count reads its file as grep's argument,
+  # so a file that cannot be opened is grep's own status 2; a count is a
+  # status of 0 or 1 with a value of digits only, and anything else is not.
   wdir="$run_root/witness/$n"
   wit_unread=""
   rm -rf "$wdir" "$wdir.text"
@@ -1181,14 +1185,20 @@ for f in *.sc *.py; do
   THEOURGIA_DEGENERACY_WITNESS="$wdir"; export THEOURGIA_DEGENERACY_WITNESS
   run_tracked "$fixture_limit" "$out/$n.out" "$n" $runner "$f"
   rc=$?
-  wit=0
+  wit=""
   if [ -z "$wit_unread" ]; then
     if find "$wdir" -type f -exec cat {} + > "$wdir.text" 2>/dev/null; then
-      wit=$(grep -c '' < "$wdir.text")
+      wit=$(grep -c '' "$wdir.text" 2>/dev/null)
+      wit_rc=$?
+      case "$wit_rc" in 0|1) ;; *) wit="";; esac
     else
       wit_unread="a file or directory in it could not be read"
     fi
   fi
+  if [ -z "$wit_unread" ]; then
+    case "$wit" in ''|*[!0-9]*) wit_unread="its lines could not be counted";; esac
+  fi
+  [ -n "$wit_unread" ] && wit=0
   rm -f "$wdir.text"
   wit_hard=$wit; wit_shown=$wit
   if [ -n "$wit_unread" ]; then
