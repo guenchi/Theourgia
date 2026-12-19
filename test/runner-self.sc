@@ -1480,11 +1480,15 @@
 ;; that does not read is red. THE FILES READ: every .sc beside this one, and
 ;; every .ss beside it whose first form is an import form (a program of its
 ;; own, run by hand or as a child: query-base.ss, read-receipt-base.ss and
-;; validity-base.ss today, and start-driver.ss, which names none).
+;; validity-base.ss today, and start-driver.ss, which names none) or that does
+;; not read at all (counted as a program, and red).
 ;; AND THE INCLUDED HELPERS (every other .ss that names a shell primitive):
-;; every top-level form is a definition whose value is not a call (a
-;; procedure, a macro, or a plain value: a quoted datum, a literal, a lambda),
-;; so including one runs no shell.
+;; every top-level form is one of a few INERT shapes, so including one runs no
+;; shell: a procedure definition (define (f ...) ...); a definition whose value
+;; is a literal, a quoted datum, a symbol, a lambda or a case-lambda; a macro
+;; by syntax-rules. Any other form is red, a quasiquoted value, a record type
+;; and a macro whose transformer is another expression among them (each can
+;; run code at the include).
 ;; WHAT IT DOES NOT SEE, and does not claim: a shell reached through a
 ;; library's own export; a command a child program runs (the child's own
 ;; guard, if it is a program of this directory, is read here as a file); the
@@ -1512,41 +1516,68 @@
     (cond ((eq? forms 'unreadable) 'unreadable)
           ((and (names-shell? forms) (not (include-first? forms))) #t)
           (else #f))))
-;; -> the top-level forms of FILE that are not a definition whose value is not
-;; a call, or 'unreadable
+;; -> #t for a top-level form that runs nothing when the file is included
+(define (inert-form? x)
+  (and (pair? x)
+       (case (car x)
+         ((define)
+          (and (pair? (cdr x))
+               (or (pair? (cadr x))
+                   (and (symbol? (cadr x))
+                        (or (null? (cddr x))
+                            (let ((v (caddr x)))
+                              (or (not (pair? v)) (memq (car v) '(quote lambda case-lambda)))))))))
+         ((define-syntax)
+          (and (pair? (cdr x)) (pair? (cddr x)) (pair? (caddr x)) (eq? (car (caddr x)) 'syntax-rules)))
+         (else #f))))
+;; -> the top-level forms of FILE that are not inert, or 'unreadable
 (define (helper-runs file)
   (let ((forms (forms-of file)))
     (if (eq? forms 'unreadable)
         'unreadable
-        (filter (lambda (x)
-                  (not (and (pair? x) (memq (car x) '(define define-syntax define-record-type))
-                            (pair? (cdr x))
-                            (or (pair? (cadr x)) (not (eq? (car x) 'define)) (null? (cddr x))
-                                (let ((v (caddr x)))
-                                  (or (not (pair? v)) (memq (car v) '(quote quasiquote lambda case-lambda))))))))
-                forms))))
+        (filter (lambda (x) (not (inert-form? x))) forms))))
 (define (suffixed? f s) (let ((n (string-length f)) (m (string-length s))) (and (> n m) (string=? (substring f (- n m) n) s))))
-(define (ss-program? f) (let ((fs (forms-of f))) (and (pair? fs) (import-form? (car fs)))))
-(define program-files
-  (list-sort string<? (filter (lambda (f) (or (suffixed? f ".sc") (and (suffixed? f ".ss") (ss-program? f)))) (directory-list "."))))
-(define helper-files
-  (list-sort string<? (filter (lambda (f) (and (suffixed? f ".ss") (not (ss-program? f))
-                                               (let ((fs (forms-of f))) (and (pair? fs) (names-shell? fs)))))
-                              (directory-list "."))))
+;; -> program, helper or #f for the .ss at PATH: a program opens with an import
+;; form or does not read; a helper is any other .ss that names a shell primitive
+(define (ss-kind path)
+  (let ((fs (forms-of path)))
+    (cond ((eq? fs 'unreadable) 'program)
+          ((and (pair? fs) (import-form? (car fs))) 'program)
+          ((and (pair? fs) (names-shell? fs)) 'helper)
+          (else #f))))
+;; -> the names of DIR's programs (every .sc, and the .ss that are programs) and
+;; of its helpers, sorted
+(define (programs-in dir)
+  (list-sort string<? (filter (lambda (f) (or (suffixed? f ".sc") (and (suffixed? f ".ss") (eq? (ss-kind (string-append dir "/" f)) 'program))))
+                              (directory-list dir))))
+(define (helpers-in dir)
+  (list-sort string<? (filter (lambda (f) (and (suffixed? f ".ss") (eq? (ss-kind (string-append dir "/" f)) 'helper)))
+                              (directory-list dir))))
+;; -> the programs of DIR that name a shell primitive without the include
+;; first, or do not read; and the helpers of DIR with a form that is not inert
+(define (unguarded-in dir)
+  (filter (lambda (f) (unguarded-shell? (string-append dir "/" f))) (programs-in dir)))
+(define (running-helpers-in dir)
+  (filter (lambda (f) (let ((r (helper-runs (string-append dir "/" f)))) (or (eq? r 'unreadable) (pair? r)))) (helpers-in dir)))
+(define program-files (programs-in "."))
+(define helper-files (helpers-in "."))
 (printf "RS-S5 reading: ~a programs read (~a of them .ss), ~a helpers that name a shell primitive: ~s\n"
         (length program-files) (length (filter (lambda (f) (suffixed? f ".ss")) program-files))
         (length helper-files) helper-files)
 (want "RS-S5 every program of this directory that names a shell primitive has the include as its first top-level form after its imports, so it runs the guard before any form of its own (the files that do not, or do not read)"
-      (filter (lambda (f) (unguarded-shell? f)) program-files)
+      (unguarded-in ".")
       '())
-(want "RS-S5 no included helper that names a shell primitive runs anything at its include: every top-level form a definition whose value is not a call (the helpers with another form)"
-      (filter (lambda (f) (let ((r (helper-runs f))) (or (eq? r 'unreadable) (pair? r)))) helper-files)
+(want "RS-S5 no included helper that names a shell primitive runs anything at its include: every top-level form one of the inert shapes (the helpers with another form)"
+      (running-helpers-in ".")
       '())
 ;; ITS CONTROLS, each a small file it reads: a program that shells with the
 ;; include second is flagged; one that names no shell primitive is passed over;
 ;; one whose include stands first is passed; one that does not read is
-;; flagged. A helper whose top level calls a shell, or defines a value by
-;; one, is flagged; one of definitions only is passed.
+;; flagged. A helper whose top level calls a shell, defines a value by one,
+;; quasiquotes one, or declares a record type or a macro whose expression runs
+;; one, is flagged; one of inert definitions only is passed. And THE SELECTION
+;; ITSELF, over a directory of its own: a .ss that does not read is a program
+;; and red, a helper with a quasiquoted shell is red, a guarded program passes.
 (define (control! name text) (let ((f (string-append root "/" name))) (spit! f text) f))
 (want "RS-S5c the reading flags a program that shells with the include second and one that does not read, and passes one that names no shell primitive and one whose include stands first"
       (map (lambda (c) (and (unguarded-shell? (control! (car c) (cdr c))) #t))
@@ -1555,12 +1586,24 @@
                  (cons "c-no-shell.sc" "(import (chezscheme))\n(define d \"x\")\n(display d)\n")
                  (cons "c-include-first.sc" "(import (chezscheme))\n(include \"expected.ss\")\n(define d \"x\")\n(system \"true\")\n")))
       '(#t #t #f #f))
-(want "RS-S5c a helper whose top level calls a shell, or defines a value by calling one, is flagged; one of definitions and plain values is passed"
+(want "RS-S5c a helper whose top level calls a shell, defines a value by one, quasiquotes one, or declares a record type or a macro whose expression runs one is flagged; one of inert definitions only is passed"
       (map (lambda (c) (let ((r (helper-runs (control! (car c) (cdr c))))) (and (pair? r) #t)))
            (list (cons "h-call.ss" "(define (f) (system \"true\"))\n(f)\n")
                  (cons "h-value.ss" "(define x (system \"true\"))\n")
-                 (cons "h-defs.ss" "(define n 0)\n(define seen '())\n(define (f) (system \"true\"))\n(define-syntax g (syntax-rules () ((_ x) x)))\n")))
-      '(#t #t #f))
+                 (cons "h-qq.ss" "(define x `(,(system \"true\")))\n")
+                 (cons "h-record.ss" "(define-record-type thing (fields a) (protocol (begin (system \"true\") (lambda (new) new))))\n")
+                 (cons "h-syntax.ss" "(define-syntax m (begin (system \"true\") (syntax-rules () ((_ x) x))))\n")
+                 (cons "h-defs.ss" "(define n 0)\n(define seen '())\n(define (f) (system \"true\"))\n(define g (lambda () (system \"true\")))\n(define-syntax h (syntax-rules () ((_ x) x)))\n")))
+      '(#t #t #t #t #t #f))
+(define selection-dir (string-append root "/rs-s5-selection"))
+(want "RS-S5c the selection over a directory: a .ss that does not read is a program and red, a helper with a quasiquoted shell is red, a program with the include first passes"
+      (begin
+        (sh "mkdir -p " selection-dir)
+        (spit! (string-append selection-dir "/p-unreadable.ss") "(import (chezscheme))\n(system \"true\"\n")
+        (spit! (string-append selection-dir "/p-guarded.ss") "(import (chezscheme))\n(include \"expected.ss\")\n(system \"true\")\n")
+        (spit! (string-append selection-dir "/h-qq.ss") "(define x `(,(system \"true\")))\n")
+        (list (unguarded-in selection-dir) (running-helpers-in selection-dir)))
+      '(("p-unreadable.ss") ("h-qq.ss")))
 ;; A LIBRARY DIRECTORY HOLDING A SPACE: fixtures build "CHEZSCHEMELIBDIRS="
 ;; followed by it unquoted, and the space would end the assignment
 (let* ((c (inner! '())) (s (spaced-case "s6")) (out (string-append (car c) "/s6.out")))
