@@ -58,7 +58,9 @@
 ;;         whose user share doubles reads green; one whose user share grows
 ;;         four times reads red.
 ;;   GR-1d a platform whose rusage layout is not read takes the NOTE path:
-;;         (cpu-time) and a NOTE, judged as before.
+;;         (cpu-time) and a NOTE, judged as before: through the verdict
+;;         the rows use, a stand-in platform's choice reads red over the
+;;         bound and green under it (under the switch, not judged).
 ;;   GR-2  where the work is counted: the path questions an export asks, each
 ;;         counted by the holders it examines (pending-work-counter's `path`),
 ;;         under 2.2 times on the larger store.
@@ -357,6 +359,13 @@
 (define checked-verbs '(export-code changed-files outline))
 (define switched? (degeneracy-active))
 (define (judged? name) (not (and switched? (memq name checked-verbs))))
+;; -> GR-1's verdict for verb NAME read by clock choice C (gr1-clock's
+;; answer) at RATIO: #t under the bound, #f over it, not-judged where the
+;; switch exempts the verb. The verdict does not depend on the clock: a
+;; NOTE path is judged as before (F503). The row of each verb and GR-1d both
+;; decide through here, so a verdict the NOTE path dropped is red there.
+(define (gr1-verdict name c ratio)
+  (if (judged? name) (< ratio 2.6) 'not-judged))
 ;; THE SCHEDULE OF ONE VERB, decided here alone from whether its row is judged:
 ;; -> (R rounds). A judged verb is calibrated and read in three rounds; one
 ;; printed and not judged takes one round of one question, no calibration.
@@ -386,7 +395,8 @@
            (r (map judged-ms (car taken)))
            (shown (map cdr (car taken)))
            (ratio (gr1-ratio (car taken)))
-           (judged (judged? (car v))))
+           (verdict (gr1-verdict (car v) c ratio))
+           (judged (not (eq? verdict 'not-judged))))
       (let ((rounds (length (car (cadr taken)))))
         (set! readings-taken
               (cons (list (car v) count rounds (/ asked (* 3 rounds)) probes (car c)
@@ -404,8 +414,8 @@
               (case count ((9) "nine") ((3) "three") (else count))
               (map (lambda (arm) (map (lambda (x) (shown-ms (judged-ms x))) arm)) (cadr taken)))
       (want (format "GR-1 ~a on twice the store costs under 2.6 times, its empty-store cost taken off (under the switch, for export-code, changed-files and outline: not judged)" (car v))
-            (if judged (< ratio 2.6) 'not-judged)
-            (if judged #t 'not-judged))))
+            verdict
+            (if (judged? (car v)) #t 'not-judged))))
   verbs)
 ;; GR-1b, THE SCHEDULE TAKEN: what was done for each verb, against the list for
 ;; the mode written out here, not computed by `schedule`. A verb that made a
@@ -459,6 +469,12 @@
         (list (car s) (eq? (cadr s) cpu-clock) (string? (caddr s)) (car h) (caddr h) (car o)))
       (list 'cpu #t #t (if (rusage-layout (machine-type)) 'user 'cpu)
             (if (rusage-layout (machine-type)) #f (caddr (gr1-clock 'export-code (machine-type)))) 'cpu))
+(want (if switched?
+          "GR-1d under the switch export-code is not judged, on the NOTE path as on any other: a stand-in platform's clock choice at ratios 3.0 and 2.0 reads not-judged both times"
+          "GR-1d the NOTE path is judged: export-code on a stand-in platform's clock choice reads red at ratio 3.0 and green at 2.0, through the verdict the rows above use")
+      (let ((s (gr1-clock 'export-code 'stand-in-platform)))
+        (list (gr1-verdict 'export-code s 3.0) (gr1-verdict 'export-code s 2.0)))
+      (if switched? '(not-judged not-judged) '(#f #t)))
 
 ;; ---- the work, counted ----------------------------------------------------
 ;; ONE RUN OF A VERB COUNTS EVERY KIND AT ONCE: -> a procedure from a kind to
