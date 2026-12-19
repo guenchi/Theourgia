@@ -1470,38 +1470,25 @@
     (want "RS-S4 CONTROL: the same fixture with a root of letters, digits and / . - _ runs its shell command and finishes, the sentinel untouched"
           (list rc (contains? text "s4 ran") (contains? text "REFUSING") (slurp (cadr s)))
           '(0 #t #f "kept"))))
-;; NO TOP-LEVEL FORM OF A FIXTURE NAMES A SHELL PRIMITIVE BEFORE A GUARD
-;; WRITTEN BEFORE IT, a guard read lexically (by its place in the text, not by
-;; the path a call takes through it). Each .sc beside this file is read as forms (a file that does not read
-;; is red). A name the file defines at top level, by (define (f ...) BODY) or
-;; (define f VALUE), "shells" when its BODY or its whole VALUE, whatever its
-;; shape, names system, process or open-process-ports, or names a name of the
-;; file that shells (to a fixpoint); no body is cut out of a value. Any
-;; occurrence of such a name counts, called or passed: `(apply system ...)`
-;; and a name handed to for-each do.
-;; Import and library forms bind names and run nothing, and are passed over;
-;; so are (define (f ...) ...) and a define whose value's head is literally
-;; lambda or case-lambda. Any other define is evaluated now: a value such as
-;; (let ((k 1)) (lambda () (system ...))) holding a shell name is read as
-;; running it, which errs to red, and the remedy is the include first.
-;; Every other top-level form that names one runs a shell, and passes only
-;; when a guard has run before it, or when every shelling procedure it names
-;; (and no primitive directly) is SELF-GUARDED: its own body calls
-;; assertion-violation with the test-dir rule's message, or includes
-;; expected.ss, before it names a shell -- the helpers' shape. A guard has run
-;; once a top-level (include "expected.ss") form has been read, or a top-level
-;; form has CALLED a self-guarded procedure (it stands at the head of a list
-;; in that form, as in (define d (test-dir "work"))).
+;; EVERY PROGRAM OF THIS DIRECTORY THAT NAMES A SHELL PRIMITIVE RUNS THE GUARD
+;; BEFORE ANY FORM OF ITS OWN: its first top-level form after its import forms
+;; is (include "expected.ss"), whose definitions check the paths it takes from
+;; outside before anything runs. TWO FACTS per file, read with the reader and
+;; no procedure body: (1) the file names system, process or
+;; open-process-ports anywhere in its forms; (2) its first top-level form after
+;; its import forms is the include. A file with (1) and not (2) is red; a file
+;; that does not read is red. THE FILES READ: every .sc beside this one, and
+;; every .ss beside it whose first form is an import form (a program of its
+;; own, run by hand or as a child: query-base.ss, read-receipt-base.ss and
+;; validity-base.ss today, and start-driver.ss, which names none).
+;; AND THE INCLUDED HELPERS (every other .ss that names a shell primitive):
+;; every top-level form is a definition whose value is not a call (a
+;; procedure, a macro, or a plain value: a quoted datum, a literal, a lambda),
+;; so including one runs no shell.
 ;; WHAT IT DOES NOT SEE, and does not claim: a shell reached through a
-;; library's export; a primitive bound under another name by an import with
-;; rename, or by a local binding; a command written into a string and run by
-;; a child process; a self-guarded call written inside a lambda that never
-;; runs, which it still counts as the guard having run; and A GUARD ON ANOTHER
-;; BRANCH: a procedure is self-guarded when its check is written before its
-;; first shell name anywhere in its definition, so a check in one case-lambda
-;; clause, or one arm of an if, counts for a shell in another clause or arm
-;; that a call reaches without running it. That gap is named for the next
-;; batch. It reads names, not values.
+;; library's own export; a command a child program runs (the child's own
+;; guard, if it is a program of this directory, is read here as a file); the
+;; python fixtures; a primitive bound under another name by an import's rename.
 (define shell-primitives '(system process open-process-ports))
 (define (forms-of file)
   (guard (e (#t 'unreadable))
@@ -1513,86 +1500,67 @@
         ((pair? x) (append (symbols-in (car x)) (symbols-in (cdr x))))
         ((vector? x) (apply append (map symbols-in (vector->list x))))
         (else '())))
-;; -> (name forms procedure?) for a top-level define: FORMS is the whole body
-;; of (define (f ...) BODY ...) or the list holding the whole VALUE of
-;; (define f VALUE); PROCEDURE? is #t for the first shape and for a VALUE whose
-;; head is lambda or case-lambda; #f for any other form
-(define (definition form)
-  (and (pair? form) (eq? (car form) 'define) (pair? (cdr form))
-       (cond ((pair? (cadr form)) (list (car (cadr form)) (cddr form) #t))
-             ((and (symbol? (cadr form)) (pair? (cddr form)))
-              (list (cadr form) (cddr form)
-                    (and (pair? (caddr form)) (memq (car (caddr form)) '(lambda case-lambda)) #t)))
-             (else #f))))
-;; -> #t when, reading BODY in order, a call (assertion-violation ... <message>)
-;; comes before the first name in SHELLS
-(define (guards-first? body shells)
-  (let walk ((x body) (k (lambda (state) (eq? state 'guard))))
-    (cond ((or (equal? x '(include "expected.ss"))
-               (and (pair? x) (eq? (car x) 'assertion-violation)
-                    (exists (lambda (a) (and (string? a) (contains? a guard-line))) (if (list? x) x '()))))
-           (k 'guard))
-          ((pair? x) (walk (car x) (lambda (st) (if st (k st) (walk (cdr x) k)))))
-          ((and (symbol? x) (memq x shells)) (k 'shell))
-          (else (k #f)))))
-;; -> #t when one of NAMES stands at the head of a list anywhere in X
-(define (calls-any? x names)
-  (and (pair? x)
-       (or (and (symbol? (car x)) (memq (car x) names) #t)
-           (calls-any? (car x) names)
-           (calls-any? (cdr x) names))))
+(define (names-shell? forms) (exists (lambda (y) (memq y shell-primitives)) (symbols-in forms)))
+(define (import-form? x) (and (pair? x) (eq? (car x) 'import)))
+;; -> #t when the first top-level form after the import forms is the include
+(define (include-first? forms)
+  (let ((rest (let skip ((fs forms)) (if (and (pair? fs) (import-form? (car fs))) (skip (cdr fs)) fs))))
+    (and (pair? rest) (equal? (car rest) '(include "expected.ss")))))
+;; -> 'unreadable, #t (names a shell and the include is not first), or #f
 (define (unguarded-shell? file)
+  (let ((forms (forms-of file)))
+    (cond ((eq? forms 'unreadable) 'unreadable)
+          ((and (names-shell? forms) (not (include-first? forms))) #t)
+          (else #f))))
+;; -> the top-level forms of FILE that are not a definition whose value is not
+;; a call, or 'unreadable
+(define (helper-runs file)
   (let ((forms (forms-of file)))
     (if (eq? forms 'unreadable)
         'unreadable
-        (let* ((defs (filter (lambda (d) d) (map definition forms)))
-               (shelling
-                 (let loop ((s '()))
-                   (let ((s2 (fold-left (lambda (acc d)
-                                          (if (and (not (memq (car d) acc))
-                                                   (exists (lambda (y) (or (memq y shell-primitives) (memq y acc)))
-                                                           (symbols-in (cadr d))))
-                                              (cons (car d) acc) acc))
-                                        s defs)))
-                     (if (= (length s2) (length s)) s (loop s2)))))
-               (shells (append shell-primitives shelling))
-               (self-guarded (map car (filter (lambda (d) (and (caddr d) (memq (car d) shelling) (guards-first? (cadr d) shells))) defs))))
-          (let loop ((fs forms) (included #f))
-            (cond ((null? fs) #f)
-                  ((equal? (car fs) '(include "expected.ss")) (loop (cdr fs) #t))
-                  ((let ((d (definition (car fs)))) (and d (caddr d))) (loop (cdr fs) included))
-                  ((and (pair? (car fs)) (memq (caar fs) '(import library))) (loop (cdr fs) included))
-                  (else
-                    (let* ((d (definition (car fs)))
-                           (named (filter (lambda (y) (and (memq y shells) (not (and d (eq? y (car d))))))
-                                          (symbols-in (if d (cadr d) (car fs))))))
-                      (if (or (null? named) included (for-all (lambda (y) (memq y self-guarded)) named))
-                          (loop (cdr fs) (or included (calls-any? (car fs) self-guarded)))
-                          #t)))))))))
-(define fixture-files
-  (list-sort string<? (filter (lambda (f) (let ((n (string-length f))) (and (> n 3) (string=? (substring f (- n 3) n) ".sc"))))
+        (filter (lambda (x)
+                  (not (and (pair? x) (memq (car x) '(define define-syntax define-record-type))
+                            (pair? (cdr x))
+                            (or (pair? (cadr x)) (not (eq? (car x) 'define)) (null? (cddr x))
+                                (let ((v (caddr x)))
+                                  (or (not (pair? v)) (memq (car v) '(quote quasiquote lambda case-lambda))))))))
+                forms))))
+(define (suffixed? f s) (let ((n (string-length f)) (m (string-length s))) (and (> n m) (string=? (substring f (- n m) n) s))))
+(define (ss-program? f) (let ((fs (forms-of f))) (and (pair? fs) (import-form? (car fs)))))
+(define program-files
+  (list-sort string<? (filter (lambda (f) (or (suffixed? f ".sc") (and (suffixed? f ".ss") (ss-program? f)))) (directory-list "."))))
+(define helper-files
+  (list-sort string<? (filter (lambda (f) (and (suffixed? f ".ss") (not (ss-program? f))
+                                               (let ((fs (forms-of f))) (and (pair? fs) (names-shell? fs)))))
                               (directory-list "."))))
-(printf "RS-S5 reading: ~a fixture sources read\n" (length fixture-files))
-(want "RS-S5 no top-level form of a fixture beside this one names a shell primitive before a guard written before it, read lexically (the files that do, or do not read)"
-      (filter (lambda (f) (unguarded-shell? f)) fixture-files)
+(printf "RS-S5 reading: ~a programs read (~a of them .ss), ~a helpers that name a shell primitive: ~s\n"
+        (length program-files) (length (filter (lambda (f) (suffixed? f ".ss")) program-files))
+        (length helper-files) helper-files)
+(want "RS-S5 every program of this directory that names a shell primitive has the include as its first top-level form after its imports, so it runs the guard before any form of its own (the files that do not, or do not read)"
+      (filter (lambda (f) (unguarded-shell? f)) program-files)
       '())
-;; ITS CONTROLS, each a small file it reads: two it must flag (a message left
-;; in a string that is not a check; a call spelled over two lines; shells
-;; defined by a lambda, a case-lambda and a let over a lambda, each then
-;; called) and three it must pass (the include first; a shell after a call of
-;; a self-guarded helper; the helper with its assertion first)
-(define (control! name text) (let ((f (string-append root "/" name ".sc"))) (spit! f text) f))
-(want "RS-S5c the reading flags a stray message with an unguarded shell after it, a call spelled over two lines, and shells defined by a lambda, a case-lambda and a let over a lambda, and passes an include first, a shell after a call of a self-guarded helper, and a helper whose check comes first"
+(want "RS-S5 no included helper that names a shell primitive runs anything at its include: every top-level form a definition whose value is not a call (the helpers with another form)"
+      (filter (lambda (f) (let ((r (helper-runs f))) (or (eq? r 'unreadable) (pair? r)))) helper-files)
+      '())
+;; ITS CONTROLS, each a small file it reads: a program that shells with the
+;; include second is flagged; one that names no shell primitive is passed over;
+;; one whose include stands first is passed; one that does not read is
+;; flagged. A helper whose top level calls a shell, or defines a value by
+;; one, is flagged; one of definitions only is passed.
+(define (control! name text) (let ((f (string-append root "/" name))) (spit! f text) f))
+(want "RS-S5c the reading flags a program that shells with the include second and one that does not read, and passes one that names no shell primitive and one whose include stands first"
       (map (lambda (c) (and (unguarded-shell? (control! (car c) (cdr c))) #t))
-           (list (cons "c-unused-message" (string-append "(import (chezscheme))\n(define unused \"THEOURGIA_TEST_ROOT " guard-line "\")\n(system (string-append \"rm -rf \" (getenv \"THEOURGIA_TEST_ROOT\")))\n"))
-                 (cons "c-two-lines" "(import (chezscheme))\n(system\n  (string-append \"rm -rf \" (getenv \"THEOURGIA_TEST_ROOT\")))\n")
-                 (cons "c-lambda" "(import (chezscheme))\n(define run-shell (lambda () (system (string-append \"mkdir -p \" (getenv \"THEOURGIA_TEST_ROOT\")))))\n(run-shell)\n")
-                 (cons "c-case-lambda" "(import (chezscheme))\n(define run-shell (case-lambda (() (system \"true\")) ((x) x)))\n(run-shell)\n")
-                 (cons "c-let-lambda" "(import (chezscheme))\n(define run-shell (let ((k 1)) (lambda () (system \"true\"))))\n(run-shell)\n")
-                 (cons "c-include-first" "(import (chezscheme))\n(include \"expected.ss\")\n(system \"true\")\n")
-                 (cons "c-guard-called-first" (string-append "(import (chezscheme))\n(define (test-dir n)\n  (unless (string? n) (assertion-violation 'test-dir \"THEOURGIA_TEST_ROOT " guard-line "\" n))\n  (system \"true\") n)\n(define d (test-dir \"x\"))\n(system (string-append \"rm -rf \" d))\n"))
-                 (cons "c-helper-first" (string-append "(import (chezscheme))\n(define (test-dir n)\n  (unless (string? n) (assertion-violation 'test-dir \"THEOURGIA_TEST_ROOT " guard-line "\" n))\n  (system \"true\"))\n(define r (test-dir \"x\"))\n"))))
-      '(#t #t #t #t #t #f #f #f))
+           (list (cons "c-include-second.sc" "(import (chezscheme))\n(define d \"x\")\n(include \"expected.ss\")\n(system \"true\")\n")
+                 (cons "c-unreadable.sc" "(import (chezscheme))\n(system \"true\"\n")
+                 (cons "c-no-shell.sc" "(import (chezscheme))\n(define d \"x\")\n(display d)\n")
+                 (cons "c-include-first.sc" "(import (chezscheme))\n(include \"expected.ss\")\n(define d \"x\")\n(system \"true\")\n")))
+      '(#t #t #f #f))
+(want "RS-S5c a helper whose top level calls a shell, or defines a value by calling one, is flagged; one of definitions and plain values is passed"
+      (map (lambda (c) (let ((r (helper-runs (control! (car c) (cdr c))))) (and (pair? r) #t)))
+           (list (cons "h-call.ss" "(define (f) (system \"true\"))\n(f)\n")
+                 (cons "h-value.ss" "(define x (system \"true\"))\n")
+                 (cons "h-defs.ss" "(define n 0)\n(define seen '())\n(define (f) (system \"true\"))\n(define-syntax g (syntax-rules () ((_ x) x)))\n")))
+      '(#t #t #f))
 ;; A LIBRARY DIRECTORY HOLDING A SPACE: fixtures build "CHEZSCHEMELIBDIRS="
 ;; followed by it unquoted, and the space would end the assignment
 (let* ((c (inner! '())) (s (spaced-case "s6")) (out (string-append (car c) "/s6.out")))
