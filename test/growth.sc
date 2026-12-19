@@ -24,6 +24,11 @@
 ;;         reads about 2, one that asks a whole-store question per file about 4.
 ;;         The arms are interleaved and each is read by its smallest of three,
 ;;         so a load that moves meanwhile falls on both. Wall time is not used.
+;;         EXPORT-CODE IS READ BY USER CPU (F503) where struct rusage's layout
+;;         has been read (darwin): its system time, the kernel's per-file
+;;         writes, is printed beside and judges nothing, and R is calibrated
+;;         on the user time. Elsewhere it is read by (cpu-time), as before,
+;;         and a NOTE says why. The other six verbs are read by (cpu-time).
 ;;         EACH READING IS R QUESTIONS, the same R for the three arms: R doubles
 ;;         from 1 until one reading of the smaller store is at least 200 ms
 ;;         (64 at most, and a line says so), so the smaller reading is well
@@ -46,8 +51,15 @@
 ;;         the calibration probes it made. A judged verb takes nine readings
 ;;         in three rounds after at least one probe, its R the machine's and
 ;;         not pinned; under the switch export-code, changed-files and outline
-;;         take three readings in one round of R 1, with no probe.
-;;   GR-2  where the work is counted: the path questions an export asks, each
+;;         take three readings in one round of R 1, with no probe. Its reading
+;;         prints each verb's clock, and for a user-CPU clock both shares.
+;;   GR-1c the verdict follows the judged share: a stand-in verb on a stand-in
+;;         clock whose system share grows ten times for twice the store and
+;;         whose user share doubles reads green; one whose user share grows
+;;         four times reads red.
+;;   GR-1d a platform whose rusage layout is not read takes the NOTE path:
+;;         (cpu-time) and a NOTE, judged as before.
+;;   GR-2 where the work is counted: the path questions an export asks, each
 ;;         counted by the holders it examines (pending-work-counter's `path`),
 ;;         under 2.2 times on the larger store.
 ;;
@@ -243,23 +255,73 @@
         (map (lambda (c) (equal? (car c) (cadr c))) counts)
         '(#t #t)))
 (clock! "GR-0b the 4 apart")
-;; -> the CPU time of R runs of THUNK, after a collection: Chez's
-;; (cpu-time), the process's CPU time in milliseconds; whether it counts
-;; system time beside user time is not read here
-(define (cpu-of r thunk)
+;; THE CLOCKS GR-1 READS. A clock is a thunk -> a list of milliseconds
+;; since the process started: its first is the share the row judges, the
+;; rest are printed beside it and judge nothing. Chez's (cpu-time) is the
+;; process's user plus system time (sb1221's reading: the two summed within
+;; 2 ms), one share.
+(define (cpu-clock) (list (cpu-time)))
+;; EXPORT-CODE IS JUDGED BY USER CPU (F503): most of its CPU time is the
+;; kernel's work of writing one file each (system time, 83 % of the arm in
+;; sb1221's reading), which is linear by construction and moves with the
+;; disk. getrusage(RUSAGE_SELF) gives the user and the system time apart,
+;; read here through a foreign procedure; no library export is involved.
+;; -> (library user-offset system-offset) for MACHINE, a value of
+;; (machine-type), or #f where struct rusage's layout has not been read.
+;; Darwin, read from the macOS SDK's sys/resource.h and sys/_types/_timeval.h
+;; (2026-12-19): ru_utime then ru_stime at the start, each a timeval of a
+;; long tv_sec and an int32 tv_usec padded to 8 bytes, RUSAGE_SELF 0; the
+;; same typedefs for arm64 and x86_64; this machine and the CI runner
+;; (macos-latest). FreeBSD's header has not been read here, so it is not in
+;; the list.
+(define (rusage-layout machine)
+  (case machine
+    ((tarm64osx arm64osx ta6osx a6osx) '("/usr/lib/libSystem.B.dylib" 0 16))
+    (else #f)))
+;; -> a clock of (user system), or #f where the layout is unknown
+(define (rusage-clock machine)
+  (let ((layout (rusage-layout machine)))
+    (and layout
+         (begin
+           (load-shared-object (car layout))
+           (let ((getrusage (foreign-procedure "getrusage" (int u8*) int)))
+             (lambda ()
+               (let ((b (make-bytevector 144 0)))
+                 (unless (= 0 (getrusage 0 b))
+                   (assertion-violation 'growth "getrusage failed"))
+                 (let ((tv (lambda (at)
+                             (+ (* 1000. (bytevector-s64-native-ref b at))
+                                (/ (bytevector-s32-native-ref b (+ at 8)) 1000.)))))
+                   (list (tv (cadr layout)) (tv (caddr layout)))))))))))
+;; -> (kind clock note) for verb NAME on MACHINE: export-code by user CPU
+;; where the layout is known, else (cpu-time) with a NOTE saying so, judged
+;; as before; every other verb by (cpu-time)
+(define (gr1-clock name machine)
+  (cond ((not (eq? name 'export-code)) (list 'cpu cpu-clock #f))
+        ((rusage-clock machine) => (lambda (c) (list 'user c #f)))
+        (else (list 'cpu cpu-clock
+                    (format "NOTE GR-1 export-code: struct rusage's layout is not read for ~a, so the row judges (cpu-time), user plus system, as before" machine)))))
+;; -> the share a reading is judged by: its first
+(define (judged-ms reading) (car reading))
+;; -> milliseconds as printed: a user-CPU reading is inexact, shown to a tenth
+(define (shown-ms x) (if (exact? x) x (/ (round (* x 10.)) 10.)))
+;; -> the reading of R runs of THUNK by CLOCK, after a collection: each
+;; share's milliseconds
+(define (cpu-of r thunk clock)
   (collect)
-  (let ((t0 (cpu-time)))
+  (let ((t0 (clock)))
     (do ((i 0 (+ i 1))) ((= i r)) (thunk))
-    (- (cpu-time) t0)))
+    (map - (clock) t0)))
 ;; -> R for RUN: the least of 1, 2, 4, ... 64 whose one reading of the smaller
-;; store is at least 200 ms; 64 with a printed line when none is. Each probe
-;; prints its R and milliseconds, and is counted in probes-made (GR-1b).
+;; store is at least 200 ms by the judged share; 64 with a printed line when
+;; none is. Each probe prints its R and milliseconds, and is counted in
+;; probes-made (GR-1b).
 (define probes-made 0)
-(define (repeats name run)
+(define (repeats name run clock)
   (let loop ((r 1))
-    (cond ((let ((ms (cpu-of r (lambda () (run small)))))
+    (cond ((let ((ms (judged-ms (cpu-of r (lambda () (run small)) clock))))
              (set! probes-made (+ probes-made 1))
-             (printf "GR-1 ~a calibration probe: R ~a, cpu ms ~a\n" name r ms)
+             (printf "GR-1 ~a calibration probe: R ~a, judged ms ~a\n" name r (shown-ms ms))
              (>= ms 200))
            r)
           ((>= r 64)
@@ -267,16 +329,28 @@
            64)
           (else (loop (* r 2))))))
 ;; -> ((empty small large) (each arm's readings, in order)): each arm's
-;; smallest of ROUNDS, interleaved, each reading R questions
-(define (readings run r rounds)
-  (let loop ((k 0) (e '()) (s '()) (l '()))
-    (if (= k rounds)
-        (list (list (apply min e) (apply min s) (apply min l))
-              (list (reverse e) (reverse s) (reverse l)))
-        (let* ((ee (cpu-of r (lambda () (run empty))))
-               (ss (cpu-of r (lambda () (run small))))
-               (ll (cpu-of r (lambda () (run large)))))
-          (loop (+ k 1) (cons ee e) (cons ss s) (cons ll l))))))
+;; reading with the smallest judged share of ROUNDS, interleaved, each
+;; reading R questions of RUN on the stores ARMS (empty small large)
+(define (least-judged rs)
+  (fold-left (lambda (best x) (if (< (judged-ms x) (judged-ms best)) x best)) (car rs) (cdr rs)))
+(define (readings run r rounds clock . arms)
+  (let ((arms (if (pair? arms) (car arms) (list empty small large))))
+    (let loop ((k 0) (e '()) (s '()) (l '()))
+      (if (= k rounds)
+          (list (list (least-judged e) (least-judged s) (least-judged l))
+                (list (reverse e) (reverse s) (reverse l)))
+          (let* ((ee (cpu-of r (lambda () (run (car arms))) clock))
+                 (ss (cpu-of r (lambda () (run (cadr arms))) clock))
+                 (ll (cpu-of r (lambda () (run (caddr arms))) clock)))
+            (loop (+ k 1) (cons ee e) (cons ss s) (cons ll l)))))))
+;; -> the ratio GR-1 judges from the least readings (empty small large): the
+;; larger store's judged share over the smaller's, the empty store's taken
+;; off both
+(define (gr1-ratio least)
+  (let* ((r (map judged-ms least))
+         (small-ms (max 1 (- (cadr r) (car r))))
+         (large-ms (max 1 (- (caddr r) (car r)))))
+    (/ (inexact large-ms) small-ms)))
 ;; the verbs whose checks cost what the code they replaced cost: under the
 ;; switch their row reads not-judged, so the fixture runs the same rows either
 ;; way
@@ -286,9 +360,9 @@
 ;; THE SCHEDULE OF ONE VERB, decided here alone from whether its row is judged:
 ;; -> (R rounds). A judged verb is calibrated and read in three rounds; one
 ;; printed and not judged takes one round of one question, no calibration.
-(define (schedule v)
+(define (schedule v clock)
   (if (judged? (car v))
-      (list (repeats (car v) (cdr v)) 3)
+      (list (repeats (car v) (cdr v) clock) 3)
       (list 1 1)))
 ;; ((verb readings rounds R probes) ...), newest first, for GR-1b: what was
 ;; done, counted where it happened -- the readings and the rounds from what
@@ -297,28 +371,38 @@
 (define readings-taken '())
 (for-each
   (lambda (v)
-    (let* ((p0 probes-made)
-           (plan (schedule v))
+    (let* ((c (gr1-clock (car v) (machine-type)))
+           (note (when (caddr c) (printf "~a\n" (caddr c))))
+           (p0 probes-made)
+           (plan (schedule v (cadr c)))
            (probes (- probes-made p0))
            (reps (car plan))
            (asked 0)
            (counted (lambda (st) (set! asked (+ asked 1)) ((cdr v) st)))
            (c1 (clock! (format "GR-1 ~a calibration" (car v))))
-           (taken (readings counted reps (cadr plan)))
+           (taken (readings counted reps (cadr plan) (cadr c)))
            (c2 (clock! (format "GR-1 ~a readings" (car v))))
            (count (apply + (map length (cadr taken))))
-           (r (car taken))
-           (small-ms (max 1 (- (cadr r) (car r))))
-           (large-ms (max 1 (- (caddr r) (car r))))
-           (ratio (/ (inexact large-ms) small-ms))
+           (r (map judged-ms (car taken)))
+           (shown (map cdr (car taken)))
+           (ratio (gr1-ratio (car taken)))
            (judged (judged? (car v))))
       (let ((rounds (length (car (cadr taken)))))
         (set! readings-taken
-              (cons (list (car v) count rounds (/ asked (* 3 rounds)) probes) readings-taken)))
-      (printf "~a ~a: R ~a, cpu ms empty ~a small ~a large ~a, ratio ~,2f; the ~a readings ~s\n"
-              (if judged "GR-1" "GR-1 reading (not judged)") (car v) reps (car r) (cadr r) (caddr r) ratio
+              (cons (list (car v) count rounds (/ asked (* 3 rounds)) probes (car c)
+                          (if (eq? (car c) 'user)
+                              (list 'user-ms (map shown-ms r) 'system-ms (map (lambda (x) (shown-ms (car x))) shown))
+                              '()))
+                    readings-taken)))
+      (printf "~a ~a: R ~a, ~a ms empty ~a small ~a large ~a, ratio ~,2f~a; the ~a readings ~s\n"
+              (if judged "GR-1" "GR-1 reading (not judged)") (car v) reps
+              (if (eq? (car c) 'user) "user" "cpu") (shown-ms (car r)) (shown-ms (cadr r)) (shown-ms (caddr r)) ratio
+              (if (eq? (car c) 'user)
+                  (format "; system ms (printed, not judged) empty ~a small ~a large ~a"
+                          (shown-ms (car (car shown))) (shown-ms (car (cadr shown))) (shown-ms (car (caddr shown))))
+                  "")
               (case count ((9) "nine") ((3) "three") (else count))
-              (cadr taken))
+              (map (lambda (arm) (map (lambda (x) (shown-ms (judged-ms x))) arm)) (cadr taken)))
       (want (format "GR-1 ~a on twice the store costs under 2.6 times, its empty-store cost taken off (under the switch, for export-code, changed-files and outline: not judged)" (car v))
             (if judged (< ratio 2.6) 'not-judged)
             (if judged #t 'not-judged))))
@@ -327,7 +411,7 @@
 ;; the mode written out here, not computed by `schedule`. A verb that made a
 ;; probe shows `calibrated` in R's place, its R being the machine's; one that
 ;; made none shows the R its readings asked.
-(printf "GR-1b reading (verb readings rounds R probes): ~s\n" (reverse readings-taken))
+(printf "GR-1b reading (verb readings rounds R probes clock shares): ~s\n" (reverse readings-taken))
 (want "GR-1b what the schedule did for each verb is its mode's: plain, every verb nine readings in three rounds, calibrated by at least one probe; under the switch the same for check, conflicts, log and read, and three readings in one round of R 1 with no probe for export-code, changed-files and outline"
       (map (lambda (e)
              (let ((verb (car e)) (count (cadr e)) (rounds (caddr e)) (r (cadddr e)) (probes (car (cddddr e))))
@@ -339,6 +423,42 @@
           '((check 9 3 calibrated probed) (conflicts 9 3 calibrated probed) (export-code 9 3 calibrated probed)
             (changed-files 9 3 calibrated probed) (outline 9 3 calibrated probed) (log 9 3 calibrated probed)
             (read 9 3 calibrated probed))))
+
+;; GR-1c AND GR-1d, THE CLOCK'S RULE ON A STAND-IN. A stand-in verb advances a
+;; stand-in clock of (user system) by set amounts per arm, and is read by the
+;; same readings, cpu-of and gr1-ratio as the rows above, so the verdict's
+;; inputs are known and only the rule is judged.
+(define stand-in-user 0)
+(define stand-in-system 0)
+(define (stand-in-clock) (list stand-in-user stand-in-system))
+;; -> a run of the stand-in verb on an arm, COSTS being ((arm user . system) ...)
+(define (stand-in-run costs)
+  (lambda (arm)
+    (let ((c (cdr (assq arm costs))))
+      (set! stand-in-user (+ stand-in-user (car c)))
+      (set! stand-in-system (+ stand-in-system (cdr c))))))
+;; -> (ratio verdict) of the stand-in verb, three rounds of R 1
+(define (stand-in-verdict costs)
+  (let* ((taken (readings (stand-in-run costs) 1 3 stand-in-clock '(empty small large)))
+         (ratio (gr1-ratio (car taken))))
+    (list ratio (< ratio 2.6))))
+(define stand-in-system-heavy '((empty 10 . 10) (small 110 . 100) (large 210 . 1000)))
+(define stand-in-user-quadruples '((empty 10 . 10) (small 110 . 100) (large 410 . 100)))
+(printf "GR-1c reading (ratio verdict): system share ten times for twice the store ~s; user share four times ~s\n"
+        (stand-in-verdict stand-in-system-heavy) (stand-in-verdict stand-in-user-quadruples))
+(want "GR-1c the verdict follows the user share: a stand-in whose user share doubles for twice the store reads green although its system share grows ten times"
+      (cadr (stand-in-verdict stand-in-system-heavy))
+      #t)
+(want "GR-1c and a stand-in whose user share grows four times for twice the store reads red, its system share flat"
+      (cadr (stand-in-verdict stand-in-user-quadruples))
+      #f)
+(want "GR-1d a platform whose rusage layout is not read takes the NOTE path: export-code on a stand-in platform name is read by (cpu-time) with a NOTE and judged as before; on this machine it is read by user CPU where the layout is read; another verb is read by (cpu-time)"
+      (let ((s (gr1-clock 'export-code 'stand-in-platform))
+            (h (gr1-clock 'export-code (machine-type)))
+            (o (gr1-clock 'check (machine-type))))
+        (list (car s) (eq? (cadr s) cpu-clock) (string? (caddr s)) (car h) (caddr h) (car o)))
+      (list 'cpu #t #t (if (rusage-layout (machine-type)) 'user 'cpu)
+            (if (rusage-layout (machine-type)) #f (caddr (gr1-clock 'export-code (machine-type)))) 'cpu))
 
 ;; ---- the work, counted ----------------------------------------------------
 ;; ONE RUN OF A VERB COUNTS EVERY KIND AT ONCE: -> a procedure from a kind to
