@@ -250,7 +250,7 @@ jobs:
           # VOID ROWS ARE NOT GREEN ROWS: the runner's count, named by fixture.
           grep '^void rows:' suite.log >> verdict.txt || echo "void rows: no line (the runner of this tree does not count them)" >> verdict.txt
           cat verdict.txt
-          # THE ANNOTATIONS (F506): what a reader needs from the verdict, readable
+          # THE ANNOTATIONS: what a reader needs from the verdict, readable
           # without the log or the artifact. An ERROR per unexpected fixture (and
           # per refused row count), a NOTICE per known-red fixture that was red,
           # and ONE NOTICE with the counts. A fixture's name is the runner's own
@@ -367,7 +367,7 @@ jobs:
           ok=$(grep -c '^ok ' "$o"); fail=$(grep -c '^FAIL' "$o"); void=$(grep -c '^VOID' "$o")
           rows=$(sed -n 's/^rows: //p' "$o" | tail -1); sentinel=$(grep -c '^tree-round-trip complete$' "$o")
           echo "tree-round-trip rc=$rc ok=$ok fail=$fail void=$void rows=${rows:-none} sentinel=$sentinel"
-          # ONE NOTICE with the reading (F506), readable without the log
+          # ONE NOTICE with the reading, readable without the log
           echo "::notice::tree-round-trip rc=$rc ok=$ok fail=$fail void=$void rows=${rows:-none} sentinel=$sentinel"
           # NINE ROWS, ALL OK: a skip (rows: 0) means the variable did not
           # reach the fixture, and reads as a failure here, not as a pass.
