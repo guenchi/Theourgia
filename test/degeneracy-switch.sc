@@ -402,6 +402,22 @@
       (list (car ds8-port-first) (witness-of "port-first"))
       (list '(#t 1) (cons "FAIL degeneracy: kept-prefix: a stand-in violation\n" 1)))
 (define ds8-port-second (child "port-second" "only:kept-prefix" (failing-port-program 2) ds8-blocked))
+;; A VIOLATION WHOSE TEXT CANNOT BE WRITTEN: its irritant is a record whose
+;; writer raises. The caller's guard receives the violation's own object, and
+;; the check's fallback line stands for it on the error port and in the
+;; child's own witness directory, and no other line.
+(define fallback-line "FAIL degeneracy: kept-prefix: (the violation's text could not be written)")
+(define ds8-text (child "text-lost" "only:kept-prefix"
+                        '((import (chezscheme) (theourgia degeneracy))
+                          (define-record-type thing (fields x))
+                          (record-writer (record-type-descriptor thing) (lambda (r p wr) (raise 'writer-broken)))
+                          (define c (condition (make-assertion-violation) (make-message-condition "a stand-in violation")
+                                               (make-irritants-condition (list (make-thing 1)))))
+                          (write (eq? c (guard (e (#t e)) (degeneracy-check kept-prefix (raise c))))))))
+(want "DS-8 a violation whose irritant cannot be written: the caller's guard receives the violation's own object; the error port holds the check's fallback line and no other failure line, and so does the child's own witness directory, in one file"
+      (list (car ds8-text) (lines-beginning (cdr ds8-text) "FAIL") (lines-beginning (cdr ds8-text) fallback-line)
+            (witness-of "text-lost"))
+      (list #t 1 1 (cons (string-append fallback-line "\n") 1)))
 (want "DS-8 an error port that fails at its second write (the diagnostic of a witness that cannot be written): the caller's guard receives the violation's own object, both prints having been attempted"
       (car ds8-port-second)
       '(#t 2))

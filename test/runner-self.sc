@@ -780,6 +780,10 @@
 ;; fixture. The lock is an immutable file inside the run root, beside
 ;; witness/, so the locking fixture's witness is read and it is green. Where
 ;; chflags does not exist the row cannot be made, and says so.
+;; IF THIS FIXTURE IS KILLED BETWEEN THE LOCK AND THE TIDY, an immutable file
+;; is left under a run root in this fixture's scratch, and `rm -rf` cannot
+;; remove it. A person removes it with `chflags -R nouchg <that run root>`
+;; and then `rm -rf <that run root>`.
 (if (not (eqv? 0 (system "command -v chflags > /dev/null 2>&1")))
     (printf "SKIP RS-11g: needs chflags to make a file the runner's chmod -R cannot unlock (macOS, the BSDs)~%")
 (let ((c (inner! '("ok.py" "green.sc" "zz-locksub.sc"))))

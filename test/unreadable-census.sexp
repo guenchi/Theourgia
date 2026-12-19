@@ -110,7 +110,12 @@
    any
    propagate a
    "a degeneracy check's body, under the switch only: anything raised in it, an unreadable entry included, is written as the check's failure line and raised on unchanged, the same object by raise-continuable; no failed read becomes a value"
-   (lambda (c) (degeneracy-announce! name c) (raise-continuable c)))
+   (lambda (c) (guard (e (#t (degeneracy-announce-lost! name))) (degeneracy-announce! name c)) (raise-continuable c)))
+  ("degeneracy.sc" (degeneracy-announcing) 2 guard
+   (#t)
+   conservative a
+   "a degeneracy violation's announce, under the switch only: whatever building or writing its line raises, the check's fallback line is announced in its place (printed and written to the witness), the safe branch; what stands is the violation's own object reaching the caller; no failed read becomes a value, nothing is read"
+   (e (#t (degeneracy-announce-lost! name))))
   ("log.sc" (seed-own-prefix) 1 guard
    (#t)
    conservative a

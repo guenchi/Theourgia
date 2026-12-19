@@ -81,9 +81,11 @@
 ;;; directory, the same line goes into a file of the process's own there, so
 ;;; the runner counts a violation in a child whose error port nobody reads.
 ;;; It is the one file this library writes outside a store, and only under the
-;;; switch. WHATEVER THE ERROR PORT OR THE DIRECTORY DOES, the violation's own
-;;; object reaches the caller and the witness write is attempted: a print or a
-;;; write that fails is dropped, never raised in the violation's place.
+;;; switch. WHATEVER THE ERROR PORT, THE DIRECTORY OR THE VIOLATION'S OWN TEXT
+;;; DOES, the violation's own object reaches the caller and the witness write is
+;;; attempted: a print or a write that fails is dropped, never raised in the
+;;; violation's place, and a violation whose text cannot be written is announced
+;;; as `FAIL degeneracy: <check>: (the violation's text could not be written)`.
 ;;; THAT IS WHY THIS LIBRARY IMPORTS ONE NAME OF (theourgia ffi),
 ;;; file-append-unrecorded!: every file this core writes goes through ffi.sc,
 ;;; and that one writes with no note in a scope's mutation record and no
@@ -185,11 +187,29 @@
              #'(if #f #f))))))
 
   ;; -> THUNK's value; a condition raised in it is announced as check NAME's
-  ;; and passed on (degeneracy-check above)
+  ;; and passed on (degeneracy-check above).
+  ;; NOTHING THE ANNOUNCE DOES CAN LEAVE IN THE VIOLATION'S PLACE: the promise
+  ;; is kept here, where it is made, and not print by print. The text is built
+  ;; from the violation's message and irritants, and writing them can raise (a
+  ;; record whose writer raises, a message that is not a string); then the
+  ;; check's fallback line is announced in its place, so the violation is still
+  ;; a failure line and a witness line with its check's name. The fallback is
+  ;; made of a symbol's name and a literal, and goes through the same two
+  ;; guarded writes, so it cannot raise.
   (define (degeneracy-announcing name thunk)
     (with-exception-handler
-      (lambda (c) (degeneracy-announce! name c) (raise-continuable c))
+      (lambda (c)
+        (guard (e (#t (degeneracy-announce-lost! name)))
+          (degeneracy-announce! name c))
+        (raise-continuable c))
       thunk))
+
+  ;; the line of a violation whose own text could not be written
+  (define (degeneracy-announce-lost! name)
+    (let ((line (string-append "FAIL degeneracy: " (symbol->string name)
+                               ": (the violation's text could not be written)")))
+      (degeneracy-print! (string-append "\n" line "\n"))
+      (degeneracy-witness! line)))
 
   ;; THE LINE: a newline first, so it begins a line whatever the process's
   ;; other port left unfinished where the two are merged into one output;
