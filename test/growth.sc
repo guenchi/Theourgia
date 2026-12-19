@@ -54,9 +54,11 @@
 ;;         take three readings in one round of R 1, with no probe. Its reading
 ;;         prints each verb's clock, and for a user-CPU clock both shares.
 ;;   GR-1c the verdict follows the judged share: a stand-in verb on a stand-in
-;;         clock whose system share grows ten times for twice the store and
-;;         whose user share doubles reads green; one whose user share grows
-;;         four times reads red.
+;;         clock, judged through the verdict export-code's row uses with a
+;;         user-CPU clock choice, whose system share grows ten times for
+;;         twice the store and whose user share doubles reads green; one whose
+;;         user share grows four times reads red (under the switch, not
+;;         judged).
 ;;   GR-1d a platform whose rusage layout is not read takes the NOTE path:
 ;;         (cpu-time) and a NOTE, judged as before: through the verdict
 ;;         the rows use, a stand-in platform's choice reads red over the
@@ -447,21 +449,27 @@
     (let ((c (cdr (assq arm costs))))
       (set! stand-in-user (+ stand-in-user (car c)))
       (set! stand-in-system (+ stand-in-system (cdr c))))))
-;; -> (ratio verdict) of the stand-in verb, three rounds of R 1
+;; -> (ratio verdict) of the stand-in verb, three rounds of R 1, the verdict
+;; export-code's row would give it: gr1-verdict with a user-CPU clock choice
+;; (not-judged under the switch, which exempts export-code)
 (define (stand-in-verdict costs)
   (let* ((taken (readings (stand-in-run costs) 1 3 stand-in-clock '(empty small large)))
          (ratio (gr1-ratio (car taken))))
-    (list ratio (< ratio 2.6))))
+    (list ratio (gr1-verdict 'export-code (list 'user stand-in-clock #f) ratio))))
 (define stand-in-system-heavy '((empty 10 . 10) (small 110 . 100) (large 210 . 1000)))
 (define stand-in-user-quadruples '((empty 10 . 10) (small 110 . 100) (large 410 . 100)))
 (printf "GR-1c reading (ratio verdict): system share ten times for twice the store ~s; user share four times ~s\n"
         (stand-in-verdict stand-in-system-heavy) (stand-in-verdict stand-in-user-quadruples))
-(want "GR-1c the verdict follows the user share: a stand-in whose user share doubles for twice the store reads green although its system share grows ten times"
+(want (if switched?
+          "GR-1c under the switch export-code is not judged: a stand-in read by user CPU, its system share ten times for twice the store, reads not-judged"
+          "GR-1c the verdict follows the user share: a stand-in read by user CPU, through the verdict export-code's row uses, reads green when its user share doubles for twice the store although its system share grows ten times")
       (cadr (stand-in-verdict stand-in-system-heavy))
-      #t)
-(want "GR-1c and a stand-in whose user share grows four times for twice the store reads red, its system share flat"
+      (if switched? 'not-judged #t))
+(want (if switched?
+          "GR-1c under the switch export-code is not judged: a stand-in read by user CPU, its user share four times for twice the store, reads not-judged"
+          "GR-1c and a stand-in read by user CPU whose user share grows four times for twice the store reads red, its system share flat")
       (cadr (stand-in-verdict stand-in-user-quadruples))
-      #f)
+      (if switched? 'not-judged #f))
 (want "GR-1d a platform whose rusage layout is not read takes the NOTE path: export-code on a stand-in platform name is read by (cpu-time) with a NOTE and judged as before; on this machine it is read by user CPU where the layout is read; another verb is read by (cpu-time)"
       (let ((s (gr1-clock 'export-code 'stand-in-platform))
             (h (gr1-clock 'export-code (machine-type)))
