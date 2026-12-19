@@ -323,9 +323,10 @@
                       (lambda () (degeneracy-check kept-prefix (set! v (raise-continuable (make-warning))))))
                     (write v))))
       'outer-value)
-(want "DS-6 the continuable raise's child wrote its one failure line into its own witness directory"
-      (lines-beginning (car (witness-of "continuable")) "FAIL degeneracy: kept-prefix: ")
-      1)
+(want "DS-6 the continuable raise's child wrote its one failure line into its own witness directory, in one file, and no other line"
+      (let ((w (witness-of "continuable")))
+        (list (lines-beginning (car w) "FAIL degeneracy: kept-prefix: ") (lines-beginning (car w) "") (cdr w)))
+      '(1 1 1))
 (want "DS-6 the failure line begins a line after an unfinished line on the other port: a child that writes text with no newline and then violates, its two ports in one file"
       (lines-beginning (merged-child "unfinished" "only:kept-prefix"
                                      '((import (chezscheme) (theourgia degeneracy))
@@ -334,6 +335,9 @@
                                        (guard (e (#t #f)) (degeneracy-check kept-prefix (assertion-violation 'stand-in "a stand-in violation")))))
                        "FAIL degeneracy: kept-prefix: a stand-in violation")
       1)
+(want "DS-6 the unfinished-line child's own witness directory holds its check's line, in one file, and no other line"
+      (witness-of "unfinished")
+      (cons "FAIL degeneracy: kept-prefix: a stand-in violation\n" 1))
 ;; ---- DS-8, the witness directory ---------------------------------------------
 ;; The variable is read at the violation (degeneracy.sc): unset, nothing is
 ;; written; naming a directory, the line goes into one file per process there;
@@ -377,6 +381,70 @@
               (lines-beginning (car (witness-of "witness-twice")) "FAIL degeneracy: kept-prefix: a stand-in violation")
               (lines-beginning (car (witness-of "witness-twice")) "FAIL")))
       (list (list (number->string (or (car ds8-twice) -1))) 2 2))
+
+;; AN ERROR PORT THAT FAILS: the child's console error port is a custom port
+;; that raises from the Nth time it is written on. Whatever it does, the
+;; caller's guard receives the violation's own object, and the witness write
+;; is attempted. The child writes (<got c?> <writes attempted>).
+(define (failing-port-program n)
+  `((import (chezscheme) (theourgia degeneracy))
+    (define writes 0)
+    (define port
+      (make-custom-textual-output-port "failing"
+        (lambda (s start k) (set! writes (+ writes 1)) (if (>= writes ,n) (raise 'error-port-broken) k))
+        #f #f #f))
+    (define c (condition (make-assertion-violation) (make-message-condition "a stand-in violation")))
+    (define got (parameterize ((console-error-port port))
+                  (guard (e (#t e)) (degeneracy-check kept-prefix (raise c)))))
+    (write (list (eq? got c) writes))))
+(define ds8-port-first (child "port-first" "only:kept-prefix" (failing-port-program 1)))
+(want "DS-8 an error port that fails at its first write (the violation's own line): the caller's guard receives the violation's own object, and the child's own witness directory holds the check's line, in one file"
+      (list (car ds8-port-first) (witness-of "port-first"))
+      (list '(#t 1) (cons "FAIL degeneracy: kept-prefix: a stand-in violation\n" 1)))
+(define ds8-port-second (child "port-second" "only:kept-prefix" (failing-port-program 2) ds8-blocked))
+(want "DS-8 an error port that fails at its second write (the diagnostic of a witness that cannot be written): the caller's guard receives the violation's own object, both prints having been attempted"
+      (car ds8-port-second)
+      '(#t 2))
+;; A WITNESS WRITE ONTO A FULL VOLUME: the row makes its own small volume (an
+;; 8 MB HFS+ image under this fixture's root, filled to the end, detached
+;; whatever happens); the full pass's other-volume opt-in is shared by other
+;; fixtures and must not be filled. The child first makes its own witness file
+;; (so the appends that follow OPEN it and fail at the WRITE, the path that
+;; must close), then fills the volume to its last block, then violates twenty
+;; times, counting its open descriptors before and after.
+(define ds8-volume (string-append root "/full-volume"))
+(define ds8-attached?
+  (and (eqv? 0 (system "command -v hdiutil > /dev/null 2>&1"))
+       (eqv? 0 (system (string-append "hdiutil create -size 8m -fs HFS+ -volname DSFULL -quiet '" root "/full.dmg' && mkdir -p '"
+                                      ds8-volume "' && hdiutil attach '" root "/full.dmg' -mountpoint '" ds8-volume "' -nobrowse -quiet")))))
+(define ds8-full
+  (and ds8-attached?
+       (dynamic-wind
+         (lambda () #f)
+         (lambda ()
+           (system (string-append "mkdir -p '" ds8-volume "/w'"))
+           (child "full-volume" "only:kept-prefix"
+                  `((import (chezscheme) (theourgia degeneracy))
+                    (define dir (getenv "THEOURGIA_DEGENERACY_WITNESS"))
+                    (call-with-output-file (string-append dir "/" (number->string (get-process-id))) (lambda (p) #t))
+                    (system ,(string-append "dd if=/dev/zero of='" ds8-volume "/fill' bs=65536 > /dev/null 2>&1; "
+                                            "dd if=/dev/zero of='" ds8-volume "/fill2' bs=512 > /dev/null 2>&1"))
+                    (define (fds) (length (directory-list "/dev/fd")))
+                    (define before (fds))
+                    (define c (condition (make-assertion-violation) (make-message-condition "a stand-in violation")))
+                    (define same
+                      (let loop ((i 0) (k 0))
+                        (if (= i 20) k
+                            (loop (+ i 1) (if (eq? c (guard (e (#t e)) (degeneracy-check kept-prefix (raise c)))) (+ k 1) k)))))
+                    (write (list same (- (fds) before))))
+                  (string-append ds8-volume "/w")))
+         (lambda () (system (string-append "hdiutil detach '" ds8-volume "' -quiet > /dev/null 2>&1"))))))
+(if ds8-attached?
+    (want "DS-8 a witness write onto a full volume, twenty times: the caller's guard receives the violation's own object each time, no descriptor is left open, and each lost copy is said on the error port"
+          (list (car ds8-full)
+                (lines-beginning (cdr ds8-full) "FAIL degeneracy: the witness could not be written: "))
+          '((20 0) 20))
+    (printf "SKIP DS-8 full volume: needs hdiutil to make and attach a small full volume (macOS; the full pass and the CI have it)\n"))
 
 (want "DS-6 off, a use expands to what it expanded to before the line: the expansion of the use equals that of (if #f #f), with the switch unset and with the check off"
       (map (lambda (setting)

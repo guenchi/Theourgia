@@ -427,7 +427,10 @@ counts every line there as a hard line of that fixture, says how many in its
 `RED` line (`witness=<n>`), keeps the directory as `<out>/<name>.witness`
 when it holds one, and prints one summary line, `witness lines: <k>
 fixture(s)`, naming each with its count. So a violation in a child whose error
-port nobody reads is red all the same. A fixture that violates on purpose points
+port nobody reads is red all the same. A witness the runner cannot read (a
+directory it could not make, a file it could not read) is not an empty one: the
+fixture is red with `witness=UNREAD`, and a `WITNESS UNREAD` line says why. A
+fixture that violates on purpose points
 the variable at a directory of its own for that child or that call, and judges
 what lands there itself. A fixture started without the runner has no such
 variable, and nothing is written.

@@ -98,11 +98,14 @@
    (#t)
    conservative a
    "a degeneracy violation's witness copy, under the switch only: a write into the witness directory that fails is dropped, the safe branch; what is lost is the extra copy, what stands is the printed failure line, one more failure line saying the witness could not be written, and the violation's raise, unchanged; no failed read becomes a value"
-   (e (#t (let ((port (console-error-port)))
-            (put-string port (string-append "\nFAIL degeneracy: the witness could not be written: "
+   (e (#t (degeneracy-print! (string-append "\nFAIL degeneracy: the witness could not be written: "
                                             (call-with-string-output-port (lambda (o) (write dir o)))
-                                            "\n"))
-            (flush-output-port port)))))
+                                            "\n")))))
+  ("degeneracy.sc" (degeneracy-print!) 1 guard
+   (#t)
+   conservative a
+   "a degeneracy violation's printed line, or the diagnostic of a lost witness copy, under the switch only: an error port that fails drops the text, the safe branch; what stands is the violation's own object reaching the caller and the witness write being attempted; no failed read becomes a value, nothing is read"
+   (e (#t #f)))
   ("degeneracy.sc" (degeneracy-announcing) 1 with-exception-handler
    any
    propagate a
@@ -721,6 +724,16 @@
    propagate a
    "the close of a port Chez opened to create a file and never wrote: its failure is raised again as unreadable-entry naming the path (found in review, D6)"
    (e ((unreadable-entry? e) (raise e)) (#t (chez-unreadable! path e))))
+  ("ffi.sc" (file-append-unrecorded!) 1 guard
+   (#t)
+   propagate a
+   "the unrecorded append's write: a write that raises closes the port quietly and raises the write's own condition again"
+   (e (#t (guard (quiet (#t (void))) (close-port port)) (raise e))))
+  ("ffi.sc" (file-append-unrecorded!) 2 guard
+   (#t)
+   unrelated a
+   "cleanup on an escape only: the close of the port whose write raised is quiet, so the condition already leaving is the write's"
+   (quiet (#t (void))))
   ("ffi.sc" (call-with-lock) 1 guard
    (#t)
    unrelated a
@@ -1926,7 +1939,8 @@
   ((unix-socket-connect) c-close 1 escape "setsockopt raised: the socket is released and the condition re-raised")
   ((unix-socket-connect) c-close 2 escape "connect failed: the socket is released before the raise")
   ((close-unwritten-port!) close-port 1 checked "the close of a port Chez opened to create and never wrote: its failure raises unreadable-entry")
-  ((file-append-unrecorded!) close-port 1 checked "the close of the unrecorded append's port, after its one write: its failure raises to the caller (the degeneracy witness, whose guard drops the copy and says so)")
+  ((file-append-unrecorded!) close-port 1 escape "the write raised: the port is closed quietly and the write's condition raised again")
+  ((file-append-unrecorded!) close-port 2 checked "the close of the unrecorded append's port, after its one write: its failure raises to the caller (the degeneracy witness, whose guard drops the copy and says so)")
   ((overwrite-entry!) close-quietly 1 escape "the unwind after-thunk, only when the normal path did not reach its fd-close")
   ((overwrite-entry!) fd-close 1 checked "the normal path's close of the written descriptor: durable-error on failure")
   ((read-entry/errno) c-close 1 checked "through read-closing: checked on the normal path, quiet on an escape")

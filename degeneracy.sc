@@ -81,7 +81,10 @@
 ;;; directory, the same line goes into a file of the process's own there, so
 ;;; the runner counts a violation in a child whose error port nobody reads.
 ;;; It is the one file this library writes outside a store, and only under the
-;;; switch. THAT IS WHY THIS LIBRARY IMPORTS ONE NAME OF (theourgia ffi),
+;;; switch. WHATEVER THE ERROR PORT OR THE DIRECTORY DOES, the violation's own
+;;; object reaches the caller and the witness write is attempted: a print or a
+;;; write that fails is dropped, never raised in the violation's place.
+;;; THAT IS WHY THIS LIBRARY IMPORTS ONE NAME OF (theourgia ffi),
 ;;; file-append-unrecorded!: every file this core writes goes through ffi.sc,
 ;;; and that one writes with no note in a scope's mutation record and no
 ;;; injected fault, so the witness cannot change the write it watches.
@@ -205,11 +208,21 @@
                          (write c o))
                      (when (and (condition? c) (irritants-condition? c))
                        (for-each (lambda (i) (display " " o) (write i o)) (condition-irritants c))))))
-           (line (list->string (map (lambda (ch) (if (char=? ch #\newline) #\space ch)) (string->list text))))
-           (port (console-error-port)))
-      (put-string port (string-append "\n" line "\n"))
-      (flush-output-port port)
+           (line (list->string (map (lambda (ch) (if (char=? ch #\newline) #\space ch)) (string->list text)))))
+      (degeneracy-print! (string-append "\n" line "\n"))
       (degeneracy-witness! line)))
+
+  ;; THE ANNOUNCE'S PRINTS CANNOT REPLACE THE VIOLATION. TEXT is put on the
+  ;; console's error port and flushed; a port that fails drops the text, and
+  ;; nothing is raised: whatever the port does, the violation's own object is
+  ;; what reaches the caller, and the witness write after the line is still
+  ;; attempted. Both prints of the announce go through here, the line and the
+  ;; diagnostic of a lost witness copy.
+  (define (degeneracy-print! text)
+    (guard (e (#t #f))
+      (let ((port (console-error-port)))
+        (put-string port text)
+        (flush-output-port port))))
 
   ;; THE WITNESS: when THEOURGIA_DEGENERACY_WITNESS names a directory (the
   ;; runner names a fresh one per fixture, and a child inherits it), the same
@@ -228,11 +241,9 @@
   (define (degeneracy-witness! line)
     (let ((dir (getenv "THEOURGIA_DEGENERACY_WITNESS")))
       (when (and (string? dir) (> (string-length dir) 0))
-        (guard (e (#t (let ((port (console-error-port)))
-                        (put-string port (string-append "\nFAIL degeneracy: the witness could not be written: "
+        (guard (e (#t (degeneracy-print! (string-append "\nFAIL degeneracy: the witness could not be written: "
                                                         (call-with-string-output-port (lambda (o) (write dir o)))
-                                                        "\n"))
-                        (flush-output-port port))))
+                                                        "\n"))))
           (file-append-unrecorded! (string-append dir "/" (number->string (get-process-id)))
                                    (string->utf8 (string-append line "\n")))))))
 

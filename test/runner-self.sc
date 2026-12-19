@@ -197,7 +197,8 @@
     (if own? "THEOURGIA_DEGENERACY_WITNESS='\" own \"' " "")
     "scheme --script '\" child \"' 2>/dev/null\"))\n"
     (if own?
-        (string-append "(printf \"" name ": its own directory holds ~s file(s)~%\" (length (directory-list own)))\n")
+        (string-append "(printf \"" name ": its own directory holds ~s~%\" (list (length (directory-list own)) "
+                       "(apply string-append (map (lambda (f) (call-with-input-file (string-append own \"/\" f) get-string-all)) (directory-list own)))))\n")
         "")))
 (define (scheme-fixture name body)
   (cons (string-append name ".sc")
@@ -248,6 +249,13 @@
     ;; witnessown: the child violates with a directory of the fixture's own,
     ;; which the fixture reads: one line there, and the fixture is green.
     (scheme-fixture "witnessown" (witness-child-text "witnessown" #t #t))
+    ;; witnessunread: a line the runner cannot read (its file made unreadable):
+    ;; red with witness=UNREAD, never counted as an empty witness.
+    (scheme-fixture "witnessunread"
+      (string-append
+        "(define d (getenv \"THEOURGIA_DEGENERACY_WITNESS\"))\n"
+        "(call-with-output-file (string-append d \"/1\") (lambda (p) (display \"FAIL degeneracy: stand-in: unread\\n\" p)))\n"
+        "(system (string-append \"chmod 000 '\" d \"/1'\"))\n"))
     ;; late1 leaves the path of its directory under the run root; late2, run
     ;; after it, writes a failure line into THAT directory -- a line arriving
     ;; after late1 ended -- and says whether its own directory is another.
@@ -353,6 +361,16 @@
         "           (and (> (string-length n) 4) (string=? (substring n 0 4) \"run-\"))))\n"
         "        (else (loop (- i 1))))))\n"
         "(when (and base run-root?) (system (string-append \"chmod 000 \" base)))\n"))
+    ;; Makes a file INSIDE the run root immutable (chflags uchg), beside
+    ;; witness/ and not above it: the runner's chmod -R before its removal does
+    ;; not undo that flag, so the root cannot be removed, while the fixture's
+    ;; witness stays readable and the fixture is green.
+    (scheme-fixture "zz-locksub"
+      (string-append
+        "(define r (or (getenv \"THEOURGIA_TEST_ROOT\") \"\"))\n"
+        "(call-with-output-file \"lockedsub.txt\" (lambda (o) (write r o)) 'replace)\n"
+        "(when (> (string-length r) 0)\n"
+        "  (system (string-append \"mkdir -p '\" r \"/locked' && : > '\" r \"/locked/f' && chflags uchg '\" r \"/locked/f'\")))\n"))
     ;; Makes the socket root unsearchable, as the last .sc fixture.
     (scheme-fixture "zz-locksock"
       (string-append
@@ -743,14 +761,45 @@
     (want "CONTROL RS-11 the run finished, and the fixture locked this run's base"
           (list done (and l (equal? (cadr l) (cadr c))))
           '(#t #t))
-    (want "RS-11 the runner says NOT REMOVED for its scratch root and exits 5, not \"removed\" and 0"
+    ;; THE CODE MOVED FROM 5 TO 2: locking the base locks the fixture's own
+    ;; witness directory under it, which the runner then cannot read, so the
+    ;; locking fixture is red (witness=UNREAD) and the run's code is that first
+    ;; refusal's. Exit 5 for a root that cannot be removed is pinned by RS-11g.
+    (want "RS-11 the runner says NOT REMOVED for its scratch root and does not exit 0; its code is 2, the locking fixture being red with witness=UNREAD (its witness is under the locked base), and exit 5 is RS-11g's"
           (and troot
                (list (and (line-with c "NOT REMOVED" troot) #t)
                      (rc-of c)
-                     (file-exists? troot)))
-          '(#t 5 #t))
+                     (file-exists? troot)
+                     (and (line-with c "RED zz-lockbase" "witness=UNREAD") #t)
+                     (and (line-with c "WITNESS UNREAD for zz-lockbase") #t)))
+          '(#t 2 #t #t #t))
     (when (and troot (starts-with? troot (string-append (cadr c) "/run-")))
       (sh "rm -rf " troot))))
+
+;; RS-11g: EXIT 5 FOR A ROOT THAT CANNOT BE REMOVED, in a run with no red
+;; fixture. The lock is an immutable file inside the run root, beside
+;; witness/, so the locking fixture's witness is read and it is green. Where
+;; chflags does not exist the row cannot be made, and says so.
+(if (not (eqv? 0 (system "command -v chflags > /dev/null 2>&1")))
+    (printf "SKIP RS-11g: needs chflags to make a file the runner's chmod -R cannot unlock (macOS, the BSDs)~%")
+(let ((c (inner! '("ok.py" "green.sc" "zz-locksub.sc"))))
+  (start! c)
+  (let* ((done (finished? c 120))
+         (troot (read-datum (string-append (car c) "/lockedsub.txt")))
+         (locked (and (string? troot) (string-append troot "/locked"))))
+    (want "CONTROL RS-11g the run finished, the fixture locked a file inside this run's root, and the witness was read"
+          (list done (and (string? troot) (starts-with? troot (string-append (cadr c) "/run-")))
+                (and (line-with c "WITNESS UNREAD") #t))
+          '(#t #t #f))
+    (want "RS-11g with no fixture red, a run root that cannot be removed is said NOT REMOVED, is still there, and the run exits 5"
+          (and (string? troot)
+               (list (rc-of c)
+                     (and (line-with c "RED ") #t)
+                     (and (line-with c "NOT REMOVED" troot) #t)
+                     (file-exists? troot)))
+          '(5 #f #t #t))
+    (when (and locked (starts-with? troot (string-append (cadr c) "/run-")))
+      (sh "chflags nouchg " locked "/f; rm -rf " troot)))))
 
 ;; A LEAK AND A LOCKED BASE TOGETHER: the count must not depend on the
 ;; scratch root the fixtures were handed, and the leak still refuses first.
@@ -765,12 +814,16 @@
     (want "CONTROL RS-11b the run finished, the base was locked, and the leak wrote its pid"
           (list done (and l (equal? (cadr l) (cadr c))) (integer? p))
           '(#t #t #t))
-    (want "RS-11b with its base locked the run still lists the leak, says NOT REMOVED, and refuses with 3"
+    ;; THE CODE MOVED FROM 3 TO 2, for RS-11's reason; exit 3 for a leak is
+    ;; pinned by RS-3, RS-11d and RS-11f, in runs with no red fixture.
+    (want "RS-11b with its base locked the run still lists the leak and says NOT REMOVED; its code is 2, the locking fixture being red with witness=UNREAD, and exit 3 is RS-3's, RS-11d's and RS-11f's"
           (and troot
                (list (listed? c p "sleeper.ss")
                      (and (line-with c "NOT REMOVED" troot) #t)
-                     (rc-of c)))
-          '(#t #t 3))
+                     (rc-of c)
+                     (and (line-with c "RED zz-lockbase" "witness=UNREAD") #t)
+                     (and (line-with c "WITNESS UNREAD for zz-lockbase") #t)))
+          '(#t #t 2 #t #t))
     (when (and troot (starts-with? troot (string-append (cadr c) "/run-")))
       (sh "rm -rf " troot))))
 
@@ -842,10 +895,12 @@
     (want "CONTROL RS-11e the run finished and the fixture locked this run's base, which was TMPDIR"
           (list done (and l (equal? (cadr l) (cadr c))))
           '(#t #t))
-    (want "RS-11e the snapshot directory behind the locked base is NOT REMOVED too, and the run refuses"
+    (want "RS-11e the snapshot directory behind the locked base is NOT REMOVED too, and the run refuses: with 2, the locking fixture being red with witness=UNREAD (its witness is under the locked base)"
           (list (and (line-with c "NOT REMOVED" "ths-snap.") #t)
-                (and (memv (rc-of c) '(3 5)) #t))
-          '(#t #t))
+                (rc-of c)
+                (and (line-with c "RED zz-lockbase" "witness=UNREAD") #t)
+                (and (line-with c "WITNESS UNREAD for zz-lockbase") #t))
+          '(#t 2 #t #t))
     (want "RS-11e a result that cannot be read is RESULT NOT READ, and nothing is launched after it"
           (list (and (line-with c "RESULT NOT READ") #t)
                 (file-exists? (string-append (car c) "/out/ok.out")))
@@ -1467,9 +1522,10 @@
           '(#t #t 2))))
 
 (printf "== RS-W: a violation in a child is red by the witness directory ==\n")
-;; ONE INNER RUN, FIVE FIXTURES (see witness-child-text): only witnessred's
-;; child writes into a directory the runner named and reads.
-(let ((c (inner! '("ok.py" "witnessred.sc" "witnessquiet.sc" "witnessown.sc" "late1.sc" "late2.sc"))))
+;; ONE INNER RUN, SIX FIXTURES (see witness-child-text): only witnessred's
+;; child writes into a directory the runner named and reads; witnessunread
+;; leaves a line there the runner cannot read.
+(let ((c (inner! '("ok.py" "witnessred.sc" "witnessquiet.sc" "witnessown.sc" "witnessunread.sc" "late1.sc" "late2.sc"))))
   (start! c)
   (let* ((done (finished? c 180))
          (red-line (find (lambda (l) (starts-with? l "RED witnessred")) (lines-of (run-log c))))
@@ -1488,12 +1544,16 @@
           (list (and (line-with c "RED late1") #t) (and (line-with c "RED late2") #t)
                 (contains? (out-text "late2") "its own directory is another: #t"))
           '(#f #f #t))
-    (want "RS-W a fixture that points its child at a directory of its own is not red for that child, and the line is there"
-          (list (and (line-with c "RED witnessown") #t) (contains? (out-text "witnessown") "its own directory holds 1 file(s)"))
+    (want "RS-W a fixture that points its child at a directory of its own is not red for that child, and its directory holds the check's line, in one file, and no other"
+          (list (and (line-with c "RED witnessown") #t)
+                (contains? (out-text "witnessown") "its own directory holds (1 \"FAIL degeneracy: kept-prefix: a stand-in violation\\n\")"))
           '(#f #t))
-    (want "RS-W the summary names the one fixture with witness lines, and its count"
+    (want "RS-W a witness the runner cannot read is not an empty one: the fixture is red with witness=UNREAD and the runner says why"
+          (list (and (line-with c "RED witnessunread" "witness=UNREAD") #t) (and (line-with c "WITNESS UNREAD for witnessunread") #t))
+          '(#t #t))
+    (want "RS-W the summary names the fixtures with witness lines, with the count or UNREAD"
           summary
-          "witness lines: 1 fixture(s) in: witnessred(1)")))
+          "witness lines: 2 fixture(s) in: witnessred(1) witnessunread(UNREAD)")))
 
 (printf "== RS-S: a root a shell would split is refused before anything is made from it ==\n")
 ;; A ROOT HOLDING A SPACE: unquoted, `rm -rf <d>/a b` removes <d>/a, the

@@ -1170,14 +1170,35 @@ for f in *.sc *.py; do
   # this count. Every line in it is a hard line of the fixture; the
   # directory is kept beside the output when it holds one. A line written
   # after the fixture ended lands in its directory, never the next one's.
+  # A WITNESS THAT CANNOT BE READ IS NOT AN EMPTY ONE. A directory that
+  # could not be made, or a file or directory in it that cannot be read,
+  # makes the fixture red with witness=UNREAD: absence of readable lines is
+  # not evidence that none was written. A copy that fails says NOT KEPT.
   wdir="$run_root/witness/$n"
-  rm -rf "$wdir"; mkdir -p "$wdir"
+  wit_unread=""
+  rm -rf "$wdir" "$wdir.text"
+  mkdir -p "$wdir" || wit_unread="its directory could not be made"
   THEOURGIA_DEGENERACY_WITNESS="$wdir"; export THEOURGIA_DEGENERACY_WITNESS
   run_tracked "$fixture_limit" "$out/$n.out" "$n" $runner "$f"
   rc=$?
-  wit=$(find "$wdir" -type f -exec cat {} + 2>/dev/null | grep -c '')
-  if [ "$wit" != 0 ]; then
-    rm -rf "$out/$n.witness"; cp -R "$wdir" "$out/$n.witness"; witnessed="$witnessed $n($wit)"
+  wit=0
+  if [ -z "$wit_unread" ]; then
+    if find "$wdir" -type f -exec cat {} + > "$wdir.text" 2>/dev/null; then
+      wit=$(grep -c '' < "$wdir.text")
+    else
+      wit_unread="a file or directory in it could not be read"
+    fi
+  fi
+  rm -f "$wdir.text"
+  wit_hard=$wit; wit_shown=$wit
+  if [ -n "$wit_unread" ]; then
+    wit_hard=1; wit_shown=UNREAD
+    echo "WITNESS UNREAD for $n: $wit_unread ($wdir)"
+  fi
+  if [ "$wit" != 0 ] || [ -n "$wit_unread" ]; then
+    rm -rf "$out/$n.witness"
+    cp -R "$wdir" "$out/$n.witness" 2>/dev/null || echo "WITNESS NOT KEPT for $n: the copy to $out/$n.witness failed"
+    witnessed="$witnessed $n($wit_shown)"
   fi
   sent=$(grep -c "^$n complete" "$out/$n.out")
   # TWO USAGE SHAPES, BECAUSE THERE ARE TWO KINDS OF CALLER. A probe
@@ -1203,7 +1224,7 @@ for f in *.sc *.py; do
   # added this batch exit 0. Both are usage exits and neither is a
   # failure. Anything else -- including a signal, which is 128 and up --
   # is not a probe and goes through the checks below.
-  hard_here=$(( $(grep -c "^FAIL\|^MISMATCH\|^Exception" "$out/$n.out") + wit ))
+  hard_here=$(( $(grep -c "^FAIL\|^MISMATCH\|^Exception" "$out/$n.out") + wit_hard ))
   cnt_here=$(grep -E "^[0-9]+ (failures|mismatches)" "$out/$n.out" | grep -vc "^0 ")
   if [ "$sent" = 0 ] && [ "$hard_here" = 0 ] && [ "$cnt_here" = 0 ] \
      && { [ "$rc" = 0 ] || [ "$rc" = 2 ]; } \
@@ -1213,11 +1234,11 @@ for f in *.sc *.py; do
   ran=$((ran+1))
   case "$f" in *.py) pyran=$((pyran+1));; esac
   cnt=$(grep -E "^[0-9]+ (failures|mismatches)" "$out/$n.out" | grep -vc "^0 ")
-  hard=$(( $(grep -c "^FAIL\|^MISMATCH\|^Exception" "$out/$n.out") + wit ))
+  hard=$(( $(grep -c "^FAIL\|^MISMATCH\|^Exception" "$out/$n.out") + wit_hard ))
   if [ "$rc" != 0 ] || [ "$sent" = 0 ] || [ "$cnt" != 0 ] || [ "$hard" != 0 ]; then
     bad=$((bad+1))
     case "$f" in *.py) pyred=$((pyred+1));; esac
-    printf "RED %-20s rc=%-3s sentinel=%s counters=%s hard=%s witness=%s\n" "$n" "$rc" "$sent" "$cnt" "$hard" "$wit"
+    printf "RED %-20s rc=%-3s sentinel=%s counters=%s hard=%s witness=%s\n" "$n" "$rc" "$sent" "$cnt" "$hard" "$wit_shown"
   fi
 done
 # AND THE CLASSES ARE COUNTED BACK -- WHICH DETECTS THE DIRECTORY
@@ -1257,7 +1278,8 @@ done
 echo "void rows: $nvoid${voids:+ in:$voids}"
 # THE WITNESS'S COUNT, by fixture: each one that left a line in its witness
 # directory, with how many (those lines are in its hard count above, and the
-# directory is kept as <out>/<name>.witness). Always printed, 0 included.
+# directory is kept as <out>/<name>.witness), or UNREAD for one whose witness
+# could not be read (red above). Always printed, 0 included.
 echo "witness lines: $(echo $witnessed | wc -w | tr -d ' ') fixture(s)${witnessed:+ in:$witnessed}"
 echo "python fixtures run: $pyran"
 echo "libraries ($nlibs):$libs"

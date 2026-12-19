@@ -3587,8 +3587,12 @@
   (define (file-append-unrecorded! path bv)
     (unless (and (string? path) (bytevector? bv))
       (assertion-violation 'file-append-unrecorded! "path must be a string and bytes a bytevector" path bv))
+    ;; A WRITE THAT RAISES CLOSES THE PORT ON ITS WAY OUT, quietly, so the
+    ;; condition leaving is the write's and no descriptor waits for a
+    ;; collection; the normal path's close is checked.
     (let ((port (open-file-output-port path (file-options no-fail no-truncate append) (buffer-mode none))))
-      (put-bytevector port bv)
+      (guard (e (#t (guard (quiet (#t (void))) (close-port port)) (raise e)))
+        (put-bytevector port bv))
       (close-port port)))
 
   (define (file-ensure-body! path record?)
