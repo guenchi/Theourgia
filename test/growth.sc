@@ -59,7 +59,7 @@
 ;;         four times reads red.
 ;;   GR-1d a platform whose rusage layout is not read takes the NOTE path:
 ;;         (cpu-time) and a NOTE, judged as before.
-;;   GR-2 where the work is counted: the path questions an export asks, each
+;;   GR-2  where the work is counted: the path questions an export asks, each
 ;;         counted by the holders it examines (pending-work-counter's `path`),
 ;;         under 2.2 times on the larger store.
 ;;

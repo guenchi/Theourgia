@@ -196,10 +196,11 @@
 (define vd1c-err (get-output-string vd1c-port))
 (printf "VD-1c the control: ~s frames placed quarantined; plain ~s, provided ~s; its error port ~s\n"
         (unbox vd1c-moved) (car vd1c) (cadr vd1c) vd1c-err)
-(want "VD-1c CONTROL: with only the provided arm's index changed, the two verdicts differ (the comparison sees the index); the captured error port holds index-fork's failure line once where that check is on, and nothing where it is off, so the capture cannot hide a missing line"
-      (list (> (unbox vd1c-moved) 0) (same? vd1c) (eq? 'execute (car (car vd1c)))
-            (count-lines vd1c-err "FAIL degeneracy: index-fork: "))
-      (list #t #f #f (if (degeneracy-active index-fork) 1 0)))
+(want "VD-1c CONTROL: with only the provided arm's index changed, the two verdicts differ (the comparison sees the index); every failure line the capture took is index-fork's, and there is at least one where that check is on and none where it is off, so the capture hides only the violation it was made for"
+      (let ((all (count-lines vd1c-err "FAIL")) (fork (count-lines vd1c-err "FAIL degeneracy: index-fork: ")))
+        (list (> (unbox vd1c-moved) 0) (same? vd1c) (eq? 'execute (car (car vd1c)))
+              (= all fork) (if (degeneracy-active index-fork) (> fork 0) (= fork 0))))
+      '(#t #f #f #t #t))
 ;; a torn tail: bytes past the last newline of the current segment
 (define (current-segment-path st w)
   (let* ((p (discover-prefix st w 'shared)) (seg (car (discovery-physical-current p))))
