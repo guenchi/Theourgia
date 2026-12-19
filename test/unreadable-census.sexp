@@ -94,6 +94,11 @@
   )
 
 (handlers
+  ("degeneracy.sc" (degeneracy-announcing) 1 with-exception-handler
+   any
+   propagate a
+   "a degeneracy check's body, under the switch only: anything raised in it, an unreadable entry included, is written as the check's failure line and raised on unchanged, the same object by raise-continuable; no failed read becomes a value"
+   (lambda (c) (degeneracy-announce! name c) (raise-continuable c)))
   ("log.sc" (seed-own-prefix) 1 guard
    (#t)
    conservative a
