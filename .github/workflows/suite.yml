@@ -153,7 +153,7 @@ jobs:
         run: |
           set +e
           W="$PWD"; mkdir -p "$W/out" "$W/testroot"
-          date '+suite start %H:%M:%S'
+          started=$(date '+%H:%M:%S'); echo "suite start $started"
           cd lib/theourgia/test
           # THE KNOWN-RED LIST GOES TO THE RUNNER TOO: a listed fixture's row
           # count that differs from the table is a reading there, not a refusal.
@@ -161,7 +161,7 @@ jobs:
             [ -n "${BASE_LIBDIR:-}" ] && export THEOURGIA_BASE_LIBDIR="$BASE_LIBDIR"; . ./env.sh
             sh run-fixtures.sh "$W/out" > "$W/suite.log" 2>&1; echo $? > "$W/suite.rc" ) || true
           cd "$W"
-          date '+suite end %H:%M:%S'
+          ended=$(date '+%H:%M:%S'); echo "suite end $ended"
           echo "suite rc: $(cat suite.rc)"
           tail -60 suite.log
           # EACH NOT-GREEN FIXTURE NOT IN KNOWN-RED AGAIN, ALONE: fresh roots,
@@ -198,25 +198,45 @@ jobs:
           done
           # THE SUITE MUST HAVE RUN TO ITS END: a run that stopped before its
           # summary has no RED lines to rerun and would otherwise read clean.
-          grep -q 'fixtures run:' suite.log || { echo "the suite printed no summary: it did not run to its end"; exit 1; }
+          # A WORKFLOW ANNOTATION'S MESSAGE IS ONE LINE: `%`, carriage return and
+          # newline escaped as the workflow-command syntax asks (%25, %0D, %0A),
+          # all in awk (BSD sed reads no \r); a `::` inside the message is data,
+          # read only at a line's start.
+          esc() { printf '%s' "$1" | awk 'BEGIN { ORS = "" } { gsub("%", "%25"); gsub("\r", "%0D"); if (NR > 1) printf "%%0A"; print }'; }
+          grep -q 'fixtures run:' suite.log || {
+            echo "::error::$(esc "the suite printed no summary: it did not run to its end (suite rc $(cat suite.rc), $started to $ended)")"
+            echo "the suite printed no summary: it did not run to its end"; exit 1; }
           # THE VERDICT: a not-green fixture is KNOWN when every hard line of
           # its suite output matches its line in harness/known-red.txt; any
           # other not-green fixture, or a known one with another hard line,
           # is the tree's. Known rows are judged on the development machine.
-          unexpected=0; : > verdict.txt
+          unexpected=0; : > verdict.txt; : > errors.txt; : > known.txt
           for fx in $(grep '^RED ' suite.log | awk '{print $2}'); do
             pat=$(awk -F'\t' -v f="$fx" '$1==f {print $2}' harness/known-red.txt)
             hard=$(grep -E '^FAIL|MISMATCH|Exception' "out/$fx.out" || true)
+            # THE RERUN'S ANSWER for the annotation: rc, FAIL lines, sentinel
+            # (grep -c prints 0 and exits 1 on no match, so the file is tested
+            # first, never `grep -c || echo`)
+            if [ -f "rerun/$fx.out" ]; then
+              alone="alone: rc $(cat "rerun/$fx.rc" 2>/dev/null || echo ?), fail $(grep -c '^FAIL' "rerun/$fx.out"), sentinel $(grep -c "^$fx complete" "rerun/$fx.out")"
+            else
+              alone="not rerun alone"
+            fi
             if [ -z "$pat" ]; then
               echo "UNEXPECTED $fx: not in known-red.txt; alone it answered rc $(cat "rerun/$fx.rc" 2>/dev/null || echo ?)" >> verdict.txt
               printf '%s\n' "$hard" | cut -c1-200 >> verdict.txt; unexpected=$((unexpected+1))
+              printf '%s\t%s\n' "$fx" "not in known-red.txt; $alone; first hard line: $(printf '%s\n' "$hard" | head -1 | cut -c1-200)" >> errors.txt
             elif [ -z "$hard" ]; then
               echo "UNEXPECTED $fx: red with no hard line (rc, sentinel or counters)" >> verdict.txt; unexpected=$((unexpected+1))
+              printf '%s\t%s\n' "$fx" "red with no hard line (rc, sentinel or counters); $alone" >> errors.txt
             elif printf '%s\n' "$hard" | grep -v -E "$pat" > /dev/null; then
               echo "UNEXPECTED $fx: a hard line outside its known class:" >> verdict.txt
               printf '%s\n' "$hard" | grep -v -E "$pat" | cut -c1-200 >> verdict.txt; unexpected=$((unexpected+1))
+              printf '%s\t%s\n' "$fx" "a hard line outside its known class; $alone; first such line: $(printf '%s\n' "$hard" | grep -v -E "$pat" | head -1 | cut -c1-200)" >> errors.txt
             else
-              echo "known $fx: $(printf '%s\n' "$hard" | wc -l | tr -d ' ') hard line(s), all in its class; judge it on the development machine" >> verdict.txt
+              n=$(printf '%s\n' "$hard" | wc -l | tr -d ' ')
+              echo "known $fx: $n hard line(s), all in its class; judge it on the development machine" >> verdict.txt
+              printf '%s\t%s\n' "$fx" "known red: $n hard line(s), all in its class" >> known.txt
             fi
           done
           # A ROW COUNT THE TABLE DOES NOT RECORD, for a fixture not known red,
@@ -224,11 +244,33 @@ jobs:
           # nobody reads.
           if grep -q '^row baseline, rows:' suite.log; then
             echo "UNEXPECTED $(grep '^row baseline, rows:' suite.log | cut -c1-300)" >> verdict.txt; unexpected=$((unexpected+1))
+            printf '%s\t%s\n' "row-baseline" "$(grep -m1 '^row baseline, rows:' suite.log | cut -c1-300)" >> errors.txt
           fi
           echo "fixtures not green: $(grep -c '^RED ' suite.log); unexpected: $unexpected" >> verdict.txt
           # VOID ROWS ARE NOT GREEN ROWS: the runner's count, named by fixture.
           grep '^void rows:' suite.log >> verdict.txt || echo "void rows: no line (the runner of this tree does not count them)" >> verdict.txt
           cat verdict.txt
+          # THE ANNOTATIONS (F506): what a reader needs from the verdict, readable
+          # without the log or the artifact. An ERROR per unexpected fixture (and
+          # per refused row count), a NOTICE per known-red fixture that was red,
+          # and ONE NOTICE with the counts. A fixture's name is the runner's own
+          # RED line's, never a path a fixture printed. GitHub shows at most ten
+          # annotations of a level per step: past nine, the tenth names the rest.
+          void=$(grep -m1 '^void rows:' suite.log || echo "void rows: no line")
+          echo "::notice::$(esc "suite counts: $(grep -m1 'fixtures run:' suite.log); fixtures not green: $(grep -c '^RED ' suite.log); unexpected: $unexpected; $void; suite rc $(cat suite.rc); $started to $ended")"
+          k=0
+          while IFS="$(printf '\t')" read -r fx msg; do
+            k=$((k+1)); [ "$k" -le 9 ] || break
+            echo "::error::$(esc "UNEXPECTED $fx: $msg")"
+          done < errors.txt
+          ne=$(wc -l < errors.txt | tr -d ' '); nk=$(wc -l < known.txt | tr -d ' ')
+          [ "$ne" -le 9 ] || echo "::error::$(esc "and $((ne - 9)) more unexpected: $(tail -n +10 errors.txt | cut -f1 | tr '\n' ' ')")"
+          k=0
+          while IFS="$(printf '\t')" read -r fx msg; do
+            k=$((k+1)); [ "$k" -le 8 ] || break
+            echo "::notice::$(esc "$fx: $msg")"
+          done < known.txt
+          [ "$nk" -le 8 ] || echo "::notice::$(esc "and $((nk - 8)) more known red: $(tail -n +9 known.txt | cut -f1 | tr '\n' ' ')")"
           [ "$unexpected" = 0 ] || exit 1
       - name: keep the readings
         if: always()
@@ -325,6 +367,8 @@ jobs:
           ok=$(grep -c '^ok ' "$o"); fail=$(grep -c '^FAIL' "$o"); void=$(grep -c '^VOID' "$o")
           rows=$(sed -n 's/^rows: //p' "$o" | tail -1); sentinel=$(grep -c '^tree-round-trip complete$' "$o")
           echo "tree-round-trip rc=$rc ok=$ok fail=$fail void=$void rows=${rows:-none} sentinel=$sentinel"
+          # ONE NOTICE with the reading (F506), readable without the log
+          echo "::notice::tree-round-trip rc=$rc ok=$ok fail=$fail void=$void rows=${rows:-none} sentinel=$sentinel"
           # NINE ROWS, ALL OK: a skip (rows: 0) means the variable did not
           # reach the fixture, and reads as a failure here, not as a pass.
           [ "$rc" = 0 ] && [ "$sentinel" = 1 ] && [ "$fail" = 0 ] && [ "$void" = 0 ] && [ "$ok" = 9 ] && [ "$rows" = 9 ] \
