@@ -32,6 +32,9 @@
         (only (theourgia languages) language-table language-property register-language!)
         (only (theourgia wire) string->sexpr-extended encode-record storable-encode)
         (only (theourgia client) serve-log-path))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 (define-syntax in-order
   (syntax-rules ()
@@ -53,7 +56,6 @@
      (guard (e (#t (list 'RAISED (if (and (condition? e) (message-condition? e))
                                      (condition-message e) e))))
        e0))))
-(include "expected.ss")
 (define-syntax want
   (syntax-rules ()
     ((_ name got expected)

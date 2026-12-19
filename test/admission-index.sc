@@ -48,6 +48,9 @@
 ;; every named check holds (AI-3).
 
 (import (chezscheme))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 (define bad 0)
 (define rows 0)
@@ -59,7 +62,6 @@
 (define-syntax tolerant
   (syntax-rules ()
     ((_ e) (guard (x (#t (list 'RAISED (if (and (condition? x) (message-condition? x)) (condition-message x) x)))) e))))
-(include "expected.ss")
 (define-syntax want
   (syntax-rules ()
     ((_ name got expected) (with-expected name expected (x) (want-1 name (tolerant got) x)))))

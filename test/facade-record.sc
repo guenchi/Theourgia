@@ -32,6 +32,9 @@
         (only (theourgia refusal) refusal-object refusal-result-json refusal-error-json)
         (only (theourgia json) string->json json->string json-ref*)
         (only (theourgia platform-numbers) platform-number platform-row))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 (define bad 0)
 (define rows 0)
@@ -47,7 +50,6 @@
                          (if (and (condition? e) (message-condition? e))
                              (condition-message e) e))))
        e0))))
-(include "expected.ss")
 (define-syntax want
   (syntax-rules ()
     ((_ label got expect) (with-expected label expect (x) (want-1 label (caught got) (caught x))))))

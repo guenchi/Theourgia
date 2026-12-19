@@ -21,6 +21,9 @@
 (import (chezscheme) (theourgia log) (theourgia ffi) (theourgia trace)
         (theourgia reduce) (theourgia store) (theourgia wire)
         (only (theourgia digest) sha256 bytevector->hex))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 ;; THE RANGE A SEGMENT HOLDS, READ OUT OF THE SEGMENT. A manifest entry
 ;; declares first and last sequence beside the hash. A fixture that
@@ -154,7 +157,6 @@
 ;; tables as well as one at a time.
 (define rows-run 0)
 
-(include "expected.ss")
 (define-syntax want
   (syntax-rules ()
     ((_ label got expect)

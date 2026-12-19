@@ -27,6 +27,9 @@
 ;; under <dir>/test, and the samples in <dir>, which is where it looks.
 
 (import (chezscheme))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 (define bad 0)
 (define rows 0)
@@ -42,7 +45,6 @@
                                      (condition-message e)
                                      e))))
        e0))))
-(include "expected.ss")
 (define-syntax want
   (syntax-rules ()
     ((_ label got expected)

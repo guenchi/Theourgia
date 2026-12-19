@@ -34,6 +34,9 @@
         (only (theourgia rpc) rpc-dispatch register-verbs!)
         (only (theourgia extensions) extension-verbs)
         (only (theourgia client) serve-log-path))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 (register-verbs! extension-verbs)
 
@@ -49,7 +52,6 @@
     ((_ e0)
      (guard (e (#t (list 'RAISED (if (and (condition? e) (message-condition? e)) (condition-message e) e))))
        e0))))
-(include "expected.ss")
 (include "signal-send.ss")
 (define-syntax want
   (syntax-rules ()

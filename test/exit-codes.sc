@@ -18,6 +18,9 @@
 ;; while `set` with the same answer exited 1.
 (import (chezscheme) (only (theourgia rpc) rpc-verbs register-verbs!)
         (only (theourgia extensions) extension-verbs))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 ;; THE VERBS REGISTERED FROM OUTSIDE THE CORE TABLE, as core.sc registers them:
 ;; the programs this spawns answer them, so the population includes them.
@@ -37,7 +40,6 @@
      (guard (e (#t (list 'RAISED (if (and (condition? e) (message-condition? e))
                                      (condition-message e) e))))
        e0))))
-(include "expected.ss")
 (define-syntax want
   (syntax-rules ()
     ((_ label got expect) (with-expected label expect (x) (want-1 label (caught got) (caught x))))))

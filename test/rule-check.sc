@@ -36,6 +36,9 @@
         (only (theourgia crc32) crc32-hex)
         (only (theourgia query) make-query-session session-answer session-spent)
         (only (theourgia extensions) extension-verbs))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 ;; The verbs registered from outside the core table (query among them), as
 ;; core.sc and the daemon register them.
@@ -60,7 +63,6 @@
   (if (equal? got expected)
       (printf "ok   ~a\n" name)
       (begin (set! bad (+ bad 1)) (printf "FAIL ~a -> ~s   WANT ~s\n" name got expected))))
-(include "expected.ss")
 (define-syntax want
   (syntax-rules ()
     ((_ name got expected)

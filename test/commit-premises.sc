@@ -29,6 +29,9 @@
         (only (theourgia store) open-and-reduce store-evidence)
         (only (theourgia wire) storable-encode storable-decode string->sexpr-extended sexpr->string-extended)
         (only (theourgia reduce) state-read state-block-ids block-hash block-id reduce-applied-cut))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 (define-syntax in-order
   (syntax-rules ()
@@ -48,7 +51,6 @@
      (guard (e (#t (list 'RAISED (if (and (condition? e) (message-condition? e))
                                      (condition-message e) e))))
        e0))))
-(include "expected.ss")
 (define-syntax want
   (syntax-rules ()
     ((_ name got expected) (with-expected name expected (x) (want-1 name (caught got) x)))))

@@ -27,6 +27,9 @@
 ;; pair is what says the flushes are in the right places rather than
 ;; merely present.
 (import (chezscheme) (theourgia log) (theourgia wire) (theourgia ffi))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 ;; THE WORK DIRECTORY IS DECIDED AT RUN TIME. Naming an absolute path
 ;; under one session's scratchpad is green only while that exact
@@ -147,7 +150,6 @@
 ;; tables as well as one at a time.
 (define rows-run 0)
 
-(include "expected.ss")
 (include "signal-send.ss")
 (define-syntax want
   (syntax-rules ()

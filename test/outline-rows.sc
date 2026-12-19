@@ -49,6 +49,9 @@
         (only (theourgia log) log-publish! segment-sha writer-directory segment-file-name)
         (only (theourgia wire) encode-record)
         (only (theourgia digest) sha256 bytevector->hex))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 (define-syntax in-order
   (syntax-rules ()
@@ -68,7 +71,6 @@
      (guard (e (#t (list 'RAISED (if (and (condition? e) (message-condition? e))
                                      (condition-message e) e))))
        e0))))
-(include "expected.ss")
 (include "pid-state.ss")
 (define-syntax want
   (syntax-rules ()

@@ -17,6 +17,9 @@
 ;; and the rollback input from the C-batch review).
 (import (chezscheme) (theourgia log) (theourgia ffi) (theourgia trace)
         (theourgia reduce) (theourgia store) (theourgia wire))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 (define (test-dir name)
   (let* ((root (let ((v (getenv "THEOURGIA_TEST_ROOT")))
@@ -122,7 +125,6 @@
 ;; tables as well as one at a time.
 (define rows-run 0)
 
-(include "expected.ss")
 (define-syntax want
   (syntax-rules ()
     ((_ label got expect)

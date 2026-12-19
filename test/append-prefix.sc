@@ -44,6 +44,9 @@
 ;; session and reports the path that append took.
 (import (chezscheme) (theourgia log) (theourgia wire) (theourgia ffi) (theourgia trace)
         (only (theourgia degeneracy) degeneracy-active))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 (define child? (equal? (getenv "APPEND_PREFIX_ROLE") "child"))
 
@@ -78,7 +81,6 @@
     (unless ok (set! bad (+ bad 1)))
     (printf "~a ~a -> ~s~a\n" (if ok "ok  " "FAIL") label got
             (if ok "" (format "   WANT ~s" expect)))))
-(include "expected.ss")
 (include "signal-send.ss")
 (define-syntax caught
   (syntax-rules ()

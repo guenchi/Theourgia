@@ -17,6 +17,9 @@
 ;; hide the rows after it -- which is exactly what happened when they
 ;; shared one.
 (import (chezscheme) (theourgia wire) (theourgia ffi) (theourgia crc32))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 ;; THE WORK DIRECTORY IS DECIDED AT RUN TIME. Every fixture used to name
 ;; an absolute path under one session's scratchpad. That is green only

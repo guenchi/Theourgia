@@ -28,6 +28,9 @@
         (only (theourgia query) fact-relations rule-library rule-relations rule-only-facts check-rules
               rule-value-check make-query-session session-answer refusal? refusal-answer)
         (only (theourgia store) open-and-reduce))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 ;; THE DISPATCH'S OWN NAMES, looked up rather than imported, so the fixture
 ;; loads on a tree without them and its rows that read today's behaviour
@@ -56,7 +59,6 @@
   (if (equal? got expected)
       (printf "ok   ~a\n" name)
       (begin (set! bad (+ bad 1)) (printf "FAIL ~a -> ~s   WANT ~s\n" name got expected))))
-(include "expected.ss")
 (define-syntax want
   (syntax-rules ()
     ((_ name got expected)

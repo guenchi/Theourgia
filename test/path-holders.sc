@@ -61,6 +61,9 @@
 ;; The walk and the whole list are written here, not taken from the library,
 ;; so the rows judge the library against a second reading.
 (import (chezscheme) (theourgia reduce))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 ;; state-field-contested? is the library's own answer to "several candidates":
 ;; a single value shaped (conflict ...) is a value, not a contest
 
@@ -79,7 +82,6 @@
                              (condition-message e)
                              e))))
        e0))))
-(include "expected.ss")
 (define-syntax want
   (syntax-rules ()
     ((_ label got expect)

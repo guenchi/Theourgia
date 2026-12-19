@@ -32,6 +32,9 @@
 ;;   MH-5  a section retitled after its line was stored: read --md and export-md
 ;;         both show the new title's line, not the stored one
 (import (chezscheme) (only (theourgia md) heading-line))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 (define bad 0)
 (define rows-run 0)
 (define (want-1 label got expect)
@@ -47,7 +50,6 @@
                              (condition-message e)
                              e))))
        e0))))
-(include "expected.ss")
 (define-syntax want
   (syntax-rules ()
     ((_ label got expect)

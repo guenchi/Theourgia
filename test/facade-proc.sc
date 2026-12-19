@@ -28,6 +28,9 @@
 
 (import (chezscheme) (theourgia sched) (theourgia proc)
         (only (igropyr tcp) proc-count proc-pid))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 (define bad 0)
 (define rows 0)
@@ -43,7 +46,6 @@
                          (if (and (condition? e) (message-condition? e))
                              (condition-message e) e))))
        e0))))
-(include "expected.ss")
 (include "signal-send.ss")
 (define-syntax want
   (syntax-rules ()

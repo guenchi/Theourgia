@@ -40,6 +40,9 @@
         (only (theourgia log) log-publish! segment-sha)
         (only (theourgia wire) encode-record)
         (only (theourgia trace) trace-enable!))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 (define-syntax in-order
   (syntax-rules ()
@@ -59,7 +62,6 @@
      (guard (e (#t (list 'RAISED (if (and (condition? e) (message-condition? e))
                                      (condition-message e) e))))
        e0))))
-(include "expected.ss")
 (define-syntax want
   (syntax-rules ()
     ((_ name got expected) (with-expected name expected (x) (want-1 name (caught got) x)))))

@@ -26,6 +26,9 @@
 ;;         and printed for a person alike
 ;;   EM-5  --working with a file the overlay added: (files 3), the map without it
 (import (chezscheme) (only (theourgia working) working-new!))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 (define bad 0)
 (define rows-run 0)
 (define (want-1 label got expect)
@@ -41,7 +44,6 @@
                              (condition-message e)
                              e))))
        e0))))
-(include "expected.ss")
 (define-syntax want
   (syntax-rules ()
     ((_ label got expect)

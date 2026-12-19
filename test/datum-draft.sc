@@ -31,6 +31,9 @@
         (only (theourgia log) writer-directory)
         (only (theourgia wire) sexpr->string-extended storable-encode string->sexpr-extended)
         (only (theourgia crc32) crc32-hex))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 (include "forge-record.ss")
 (include "forge-draft.ss")
@@ -55,7 +58,6 @@
      (guard (e (#t (list 'RAISED (if (and (condition? e) (message-condition? e))
                                      (condition-message e) e))))
        e0))))
-(include "expected.ss")
 (define-syntax want
   (syntax-rules ()
     ((_ name got expected)

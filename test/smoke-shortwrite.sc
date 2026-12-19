@@ -18,6 +18,9 @@
 ;; predicts. What it does settle either way is byte fidelity -- the
 ;; bytes that come out the far end are compared with the bytes offered.
 (import (chezscheme) (theourgia ffi))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 ;; THE WORK DIRECTORY IS DECIDED AT RUN TIME. Every fixture used to name
 ;; an absolute path under one session's scratchpad. That is green only

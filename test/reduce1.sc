@@ -23,6 +23,9 @@
 ;; consequence of that.
 (import (chezscheme) (theourgia reduce)
         (only (theourgia wire) sexpr->string-extended))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 ;; The work directory is decided at run time; see the note in the log
 ;; fixtures.
@@ -129,7 +132,6 @@
 ;; tables as well as one at a time.
 (define rows-run 0)
 
-(include "expected.ss")
 (define-syntax want
   (syntax-rules ()
     ((_ label got expect)

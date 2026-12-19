@@ -49,6 +49,9 @@
 ;; first character is ; or #) are not read.
 
 (import (chezscheme))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 (define bad 0)
 (define rows 0)
@@ -61,7 +64,6 @@
 (define-syntax caught
   (syntax-rules ()
     ((_ e0) (guard (e (#t (list (quote RAISED)))) e0))))
-(include "expected.ss")
 (define-syntax want
   (syntax-rules ()
     ((_ label got expect) (with-expected label expect (x) (want-1 label (caught got) (caught x))))))

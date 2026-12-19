@@ -18,6 +18,9 @@
 ;;         holding the word, alone, with its number in the printed body
 ;;   GD-2  CONTROL: a text block's match is its source line, numbered as before
 (import (chezscheme) (only (theourgia ffi) source-datum-print))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 (define bad 0)
 (define rows-run 0)
 (define (want-1 label got expect)
@@ -33,7 +36,6 @@
                              (condition-message e)
                              e))))
        e0))))
-(include "expected.ss")
 (define-syntax want
   (syntax-rules ()
     ((_ label got expect)

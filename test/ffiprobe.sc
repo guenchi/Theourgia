@@ -14,6 +14,9 @@
 ;; limitations under the License.
 
 (import (chezscheme))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 ;; THE WORK DIRECTORY IS DECIDED AT RUN TIME -- see the note in the other
 ;; fixtures. A hardcoded scratchpad path is green only while that exact

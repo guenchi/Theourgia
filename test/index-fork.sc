@@ -51,6 +51,9 @@
               sexpr->string-extended string->sexpr-extended)
         (only (theourgia digest) sha256 bytevector->hex)
         (only (theourgia ffi) io-yield-set! io-yield-tally progress-sink-set!))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 (define bad 0)
 (define rows-run 0)
@@ -67,7 +70,6 @@
                              (condition-message e)
                              e))))
        e0))))
-(include "expected.ss")
 (define-syntax want
   (syntax-rules ()
     ((_ label got expect)

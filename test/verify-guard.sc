@@ -17,6 +17,9 @@
 ;; If it does, the re-entry check I added to call-with-lock fires during
 ;; ordinary exception propagation and replaces the real error.
 (import (chezscheme) (theourgia ffi))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 ;; THE WORK DIRECTORY IS DECIDED AT RUN TIME. Every fixture used to name
 ;; an absolute path under one session's scratchpad. That is green only

@@ -65,6 +65,9 @@
         (only (theourgia code-project) code-files code-children code-field)
         (only (theourgia languages) language-table language-for-path)
         (only (theourgia code-markers) projection-decode projection-header-wrapper?))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 (register-verbs! extension-verbs)
 
@@ -84,7 +87,6 @@
   (if (equal? got expected)
       (printf "ok   ~a\n" name)
       (begin (set! bad (+ bad 1)) (printf "FAIL ~a -> ~s   WANT ~s\n" name got expected))))
-(include "expected.ss")
 (define-syntax want
   (syntax-rules ()
     ((_ name got expected) (with-expected name expected (x) (want-1 name (tolerant got) x)))))

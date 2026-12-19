@@ -29,6 +29,9 @@
         (only (theourgia reduce) reduce-applied-cut block-id)
         (only (theourgia wire) encode-record storable-encode)
         (only (theourgia log) log-publish! segment-sha))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 (define bad 0)
 (define rows 0)
@@ -41,7 +44,6 @@
   (if (equal? got expected)
       (printf "ok   ~a\n" name)
       (begin (set! bad (+ bad 1)) (printf "FAIL ~a -> ~s   WANT ~s\n" name got expected))))
-(include "expected.ss")
 (define-syntax want
   (syntax-rules ()
     ((_ name got expected)

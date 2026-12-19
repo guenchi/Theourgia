@@ -35,9 +35,18 @@
         (only (theourgia store) open-and-reduce)
         (only (theourgia reduce) state-read state-block-ids)
         (only (theourgia render) render-human))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 (register-verbs! extension-verbs)
 (define args (cdr (command-line)))
 (define mode (car args))
+;; THE SCRATCH DIRECTORY IS A PATH FROM OUTSIDE, put into `mkdir -p` by seed:
+;; checked by the include's rule before any shell command is built from it.
+(define scratch-dir-checked
+  (if (and (string=? mode "seed") (pair? (cdr args)) (pair? (cddr args)))
+      (shell-safe-path! "the scratch-dir argument" (caddr args))
+      #t))
 (define (store-call store a) (rpc-dispatch store a "read-receipt-base"))
 (define (state-of store) (open-and-reduce store))
 

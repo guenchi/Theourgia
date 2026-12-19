@@ -53,6 +53,9 @@
         (only (theourgia stream-frames) structural-sets change-items)
         (only (theourgia render) render-human render-wire)
         (only (theourgia trace) trace-enabled? trace-enable! trace-event!))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 (define bad 0)
 (define rows 0)
@@ -79,7 +82,6 @@
      (guard (e (#t (list 'RAISED (if (and (condition? e) (message-condition? e))
                                      (condition-message e) e))))
        e0))))
-(include "expected.ss")
 (include "signal-send.ss")
 (define-syntax want
   (syntax-rules ()

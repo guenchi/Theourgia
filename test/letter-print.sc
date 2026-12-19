@@ -25,6 +25,9 @@
 (import (chezscheme) (theourgia rpc) (only (theourgia reduce) block-id)
         (only (theourgia render) render-wire)
         (only (theourgia arguments) parse-arguments argument-positionals))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 (define bad 0)
 (define rows-run 0)
@@ -41,7 +44,6 @@
                              (condition-message e)
                              e))))
        e0))))
-(include "expected.ss")
 (define-syntax want
   (syntax-rules ()
     ((_ label got expect)

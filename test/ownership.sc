@@ -47,6 +47,9 @@
         (only (theourgia log) log-publish! segment-sha session-commit! store-writers log-begin log-end! session-view session-view-refusal
               session-append! session-applied! make-frame view-revision view-epoch view-writer view-expect-seq
               view-applied-cut))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 (define bad 0)
 (define rows 0)
@@ -60,7 +63,6 @@
     ((_ e0)
      (guard (e (#t (list 'RAISED (if (and (condition? e) (message-condition? e)) (condition-message e) e))))
        e0))))
-(include "expected.ss")
 (include "signal-send.ss")
 (define-syntax want
   (syntax-rules ()

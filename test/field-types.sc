@@ -33,6 +33,9 @@
 ;; without teaching the reader about it cannot pass quietly.
 
 (import (chezscheme) (theourgia reduce) (theourgia crc32) (theourgia store))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 (include "condition-render.ss")
 (include "forge-record.ss")
 
@@ -47,7 +50,6 @@
 (define-syntax caught
   (syntax-rules ()
     ((_ e0) (guard (e (#t (list 'RAISED (condition->text e)))) e0))))
-(include "expected.ss")
 (define-syntax want
   (syntax-rules ()
     ((_ label got expect) (with-expected label expect (x) (want-1 label (caught got) (caught x))))))

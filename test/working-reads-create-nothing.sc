@@ -27,6 +27,9 @@
 (import (chezscheme) (theourgia rpc) (only (theourgia extensions) extension-verbs)
         (only (theourgia reduce) block-id)
         (only (theourgia working) working-state working-snapshot working-baseline))
+;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
+;; checked before any shell command is built from them.
+(include "expected.ss")
 
 (register-verbs! extension-verbs)
 
@@ -44,7 +47,6 @@
                                      (condition-message e)
                                      e))))
        e0))))
-(include "expected.ss")
 (define-syntax want
   (syntax-rules ()
     ((_ label got expected)
