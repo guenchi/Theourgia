@@ -214,6 +214,12 @@ jobs:
           for fx in $(grep '^RED ' suite.log | awk '{print $2}'); do
             pat=$(awk -F'\t' -v f="$fx" '$1==f {print $2}' harness/known-red.txt)
             hard=$(grep -E '^FAIL|MISMATCH|Exception' "out/$fx.out" || true)
+            # THE RUNNER'S OWN RED LINE, whole (rc, sentinel, counters, hard,
+            # witness), first in every error annotation: a fixture red with no
+            # hard line in its output is explained by nothing else. A known
+            # fixture red with no hard line is an error below, so its
+            # annotation carries the line too.
+            red=$(awk -v f="$fx" '$1=="RED" && $2==f {print; exit}' suite.log)
             # THE RERUN'S ANSWER for the annotation: rc, FAIL lines, sentinel
             # (grep -c prints 0 and exits 1 on no match, so the file is tested
             # first, never `grep -c || echo`)
@@ -225,14 +231,14 @@ jobs:
             if [ -z "$pat" ]; then
               echo "UNEXPECTED $fx: not in known-red.txt; alone it answered rc $(cat "rerun/$fx.rc" 2>/dev/null || echo ?)" >> verdict.txt
               printf '%s\n' "$hard" | cut -c1-200 >> verdict.txt; unexpected=$((unexpected+1))
-              printf '%s\t%s\n' "$fx" "not in known-red.txt; $alone; first hard line: $(printf '%s\n' "$hard" | head -1 | cut -c1-200)" >> errors.txt
+              printf '%s\t%s\n' "$fx" "$red; not in known-red.txt; $alone; first hard line: $(printf '%s\n' "$hard" | head -1 | cut -c1-200)" >> errors.txt
             elif [ -z "$hard" ]; then
-              echo "UNEXPECTED $fx: red with no hard line (rc, sentinel or counters)" >> verdict.txt; unexpected=$((unexpected+1))
-              printf '%s\t%s\n' "$fx" "red with no hard line (rc, sentinel or counters); $alone" >> errors.txt
+              echo "UNEXPECTED $fx: red with no hard line (rc, sentinel, counters or witness)" >> verdict.txt; unexpected=$((unexpected+1))
+              printf '%s\t%s\n' "$fx" "$red; red with no hard line (rc, sentinel, counters or witness); $alone" >> errors.txt
             elif printf '%s\n' "$hard" | grep -v -E "$pat" > /dev/null; then
               echo "UNEXPECTED $fx: a hard line outside its known class:" >> verdict.txt
               printf '%s\n' "$hard" | grep -v -E "$pat" | cut -c1-200 >> verdict.txt; unexpected=$((unexpected+1))
-              printf '%s\t%s\n' "$fx" "a hard line outside its known class; $alone; first such line: $(printf '%s\n' "$hard" | grep -v -E "$pat" | head -1 | cut -c1-200)" >> errors.txt
+              printf '%s\t%s\n' "$fx" "$red; a hard line outside its known class; $alone; first such line: $(printf '%s\n' "$hard" | grep -v -E "$pat" | head -1 | cut -c1-200)" >> errors.txt
             else
               n=$(printf '%s\n' "$hard" | wc -l | tr -d ' ')
               echo "known $fx: $n hard line(s), all in its class; judge it on the development machine" >> verdict.txt
