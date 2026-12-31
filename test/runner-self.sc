@@ -1944,6 +1944,9 @@
 ;; and those names are pinned, so a preflight that is added, or a line this
 ;; reading no longer matches, is red. It does not take a launch whose program
 ;; is a variable (the loop's own line), nor a program another fixture starts.
+;; IT TAKES LAUNCHES OF SCHEME ONLY: a preflight launched by name with python3
+;; (there is none) would be seen neither here nor by the python names below,
+;; which are the loop's.
 ;; THE PYTHON FIXTURES ARE OUTSIDE IT, since scheme's reader does not read
 ;; them; the ones the runner runs are pinned by name, so a new one is red
 ;; until it is added here with how it ends: datum-processes and
