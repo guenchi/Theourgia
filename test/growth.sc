@@ -28,24 +28,18 @@
 ;;         whose ratio from its nine readings is not under the bound takes
 ;;         three more rounds, the same R, clock and order, and is judged by
 ;;         each arm's least over all six. One repeat, never a third set; a
-;;         verb under the bound at nine takes nothing more. THE LEAST RESTS
-;;         ON ONE ASSUMPTION: a reading is the arm's cost and what the
-;;         machine added, never less than the cost. Under it a verb that
-;;         truly grows over the bound stays red as long as its small arm has
-;;         one clean reading among the six and its empty arm one reading
-;;         below that (the small arm's own cost being over 2 ms, which the
-;;         calibration sees to). Two sets that each read over the bound can
-;;         be green together, when a different arm was slow in each: no
-;;         single cost of each arm gives both, and the six read what is
-;;         there. NOT HELD: a small arm slow in every reading it gets reads
-;;         low, at eighteen as at nine; an empty arm at or above the small
-;;         one in every reading it gets, where the differences are floored at
-;;         1 and the ratio says nothing (on the recorded lines it reads 0 to
-;;         5 ms beside 200 to 340); and an arm whose cost itself moves
-;;         between the sets is outside the assumption, where the mixed least
-;;         says nothing. The second set has a line of its own. Export-code's
-;;         is the long one: its three rounds took 161 s of wall time and 14 s
-;;         of CPU (2026-12-31, plain) where each other verb's took 2 to 4 s.
+;;         verb under the bound at nine takes nothing more. A READING IS THE
+;;         COST AND WHAT THE MACHINE ADDED, and the least of six is a
+;;         reading, not a proof. A true growth can read green when the small
+;;         arm was slow in every reading it got, or when the empty arm's
+;;         least is at or near the small arm's, where the differences are
+;;         floored at 1 (on the recorded lines it reads 0 to 5 ms beside 200
+;;         to 340). Two sets each over the bound can be green together when a
+;;         different arm was slow in each (GR-1e (e)). An arm whose cost
+;;         itself moves between the sets is outside this. The second set has
+;;         a line of its own. Export-code's is the long one: its three rounds
+;;         took 161 s of wall time and 14 s of CPU (2026-12-31, plain) where
+;;         each other verb's took 2 to 4 s.
 ;;         EXPORT-CODE IS READ BY USER CPU (F503) where struct rusage's layout
 ;;         has been read (darwin): its system time, the kernel's per-file
 ;;         writes, is printed beside and judges nothing, and R is calibrated
