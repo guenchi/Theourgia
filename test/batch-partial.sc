@@ -35,7 +35,8 @@
 ;;   BP-7  the same run, item 1's frame damaged and the store adopted
 ;;   BP-8  the position held by a record that is validated and not applied
 ;;   BP-9  a record under item 1's identity away from its declared position
-;;   BP-10 the barrier before the claim: the record in the position is counted
+;;   BP-10 the barrier before the claim: the record in the position is counted;
+;;         BP-10p the same for planned
 (import (chezscheme) (theourgia rpc)
         (only (theourgia log) log-clock registry-path discover-prefix discovery-end-seq segment-file-name
               log-begin log-end! session-view session-append! session-commit! make-frame
@@ -283,11 +284,14 @@
 
 ;; ---- records built here and appended through the log layer ------------------
 ;; -> (store writer intents cursor-text p): a batch of three stopped by its
-;; second item, the receipt at P and item 0 at P+1
-(define (stopped! req)
+;; second item, the receipt at P and item 0 at P+1; or, with AT-FIRST?, by its
+;; first, the receipt alone
+(define (stopped! req . at-first?)
   (let* ((s (store-with-a-block!)) (d (car s)) (a (cadr s)) (cursor (caddr s)) (w (writer-of d))
          (p (+ 1 (end-of d)))
-         (intents (format "((set ~s title \"x\") (set \"no-such.1\" title \"y\") (set ~s note \"z\"))" a a)))
+         (intents (if (pair? at-first?)
+                      (format "((set \"no-such.1\" title \"y\") (set ~s title \"x\") (set ~s note \"z\"))" a a)
+                      (format "((set ~s title \"x\") (set \"no-such.1\" title \"y\") (set ~s note \"z\"))" a a))))
     (run d intents "batch" "--req" req "--cursor" cursor "--actor" "tester")
     (list d w intents cursor p)))
 ;; one record at the log's end, through a session of the log's own; COMMIT? #f
@@ -326,6 +330,15 @@
 (want "BP-10 item 1's position held by a record the registry has not counted: partial, and the record is counted before the word is said"
       (list (- (log-end (car bp10) (cadr bp10)) (p-of bp10)) bp10-before bp10-again (- (written-mark (cadr bp10)) (p-of bp10)))
       (list 2 1 (list (partial-at 1)) 2))
+
+(define bp10p (stopped! "r-10p" 'at-first))
+(log-put! (car bp10p) "fixture" '() (put-of "uncounted") #f)
+(define bp10p-before (- (written-mark (cadr bp10p)) (p-of bp10p)))
+(define bp10p-again (send-again bp10p "r-10p"))
+(want "BP-10p TWIN: item 0's position held by a record the registry has not counted: planned, and the record is counted before the word is said"
+      (list (- (log-end (car bp10p) (cadr bp10p)) (p-of bp10p)) bp10p-before bp10p-again
+            (- (written-mark (cadr bp10p)) (p-of bp10p)))
+      '(1 0 ((error planned (applied 0) (next 0) (present ()))) 1))
 
 (system (string-append "rm -rf '" root "'"))
 (printf "\n~a failures\nrows: ~a\nbatch-partial complete\n" bad rows-run)
