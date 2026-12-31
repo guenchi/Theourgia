@@ -430,6 +430,11 @@ fixture(s)`, naming each with its count. So a violation in a child whose error
 port nobody reads is red all the same. A witness the runner cannot read (a
 directory it could not make, a file it could not read) is not an empty one: the
 fixture is red with `witness=UNREAD`, and a `WITNESS UNREAD` line says why. A
+signal to the runner reaches neither the `RED` line nor the summary, so the
+runner stops the running fixture, counts and keeps its witness the same way, and
+says so on one line, `WITNESS OF <name> AT THE SIGNAL:`, with the count or
+`UNREAD` and where the copy is; a daemon that left the fixture's group and
+writes later is not counted, and `KILL` to the runner loses it all. A
 fixture that violates on purpose points
 the variable at a directory of its own for that child or that call, and judges
 what lands there itself. A fixture started without the runner has no such

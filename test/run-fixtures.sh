@@ -168,6 +168,11 @@ tracked_name=""
 # Set here as well, so a value inherited from the environment is never
 # named as a launch this run made (r2 review).
 last_ran=""
+# THE WITNESS NOT YET COUNTED, by its fixture's name: set when the loop has
+# made the directory, emptied when count_witness has counted it. A mark of
+# its own: tracked_w is empty between a fixture's end and the count, and
+# tracked_name names a preflight, which has no witness, as well.
+wit_open=""
 tracked_id=""
 tracked_result=""
 launch_n=0
@@ -459,6 +464,58 @@ stop_watcher() {
     keep_reason="the watcher of $tracked_name did not stop within $W_STOP_WAIT s"
   fi
 }
+# count_witness: the lines in the witness directory of the fixture the loop
+# is at ($n, $wdir), one text for the loop and for a signal. It leaves
+# wit_shown (the count, or UNREAD), wit_hard (the hard lines they stand for)
+# and wit_kept (where the copy is, or nothing), and empties wit_open last.
+# THE COUNT ENDS IN ONE TEST: whatever fails on the way, what is not a number
+# at the end is UNREAD. The count reads its file as grep's argument, so a
+# file that cannot be opened is grep's own status 2; a count is a status of 0
+# or 1 with a value of digits only, and anything else is not.
+# SAFE TO RUN AGAIN FROM THE START: a signal can arrive inside the loop's own
+# count, and on_signal then counts the same directory whole.
+# CALLED WITH NO REDIRECTION, or the lines of a trap that interrupts it
+# would go where it points.
+count_witness() {
+  wit=""; wit_kept=""
+  if [ -z "$wit_unread" ]; then
+    if find "$wdir" -type f -exec cat {} + > "$wdir.text" 2>/dev/null; then
+      wit=$(grep -c '' "$wdir.text" 2>/dev/null)
+      wit_rc=$?
+      case "$wit_rc" in 0|1) ;; *) wit="";; esac
+    else
+      wit_unread="a file or directory in it could not be read"
+    fi
+  fi
+  if [ -z "$wit_unread" ]; then
+    case "$wit" in ''|*[!0-9]*) wit_unread="its lines could not be counted";; esac
+  fi
+  [ -n "$wit_unread" ] && wit=0
+  rm -f "$wdir.text"
+  wit_hard=$wit; wit_shown=$wit
+  if [ -n "$wit_unread" ]; then
+    wit_hard=1; wit_shown=UNREAD
+    echo "WITNESS UNREAD for $n: $wit_unread ($wdir)"
+  fi
+  if [ "$wit" != 0 ] || [ -n "$wit_unread" ]; then
+    rm -rf "$out/$n.witness"
+    if cp -R "$wdir" "$out/$n.witness" 2>/dev/null; then
+      wit_kept="$out/$n.witness"
+    else
+      echo "WITNESS NOT KEPT for $n: the copy to $out/$n.witness failed"
+    fi
+    witnessed="$witnessed $n($wit_shown)"
+  fi
+  wit_open=""
+}
+# THE RUNNING FIXTURE'S WITNESS ON A SIGNAL is counted and kept before the
+# roots go, once its launch has been stopped, and said on a line of its own:
+# neither the RED line nor the summary is reached. The exit code does not
+# change. WHAT IS STILL LOST: a line written later by a daemon that left the
+# fixture's group; everything, when the runner itself is sent KILL. A group
+# not seen to end can still be writing, so its count is said as a lower
+# bound, and the roots are then kept. NOT BOUNDED: find, cat, grep and cp have
+# no time limit here (bps and bpgrep above bound ps and pgrep alone).
 # ---- SA-8 CUT on_signal BEGIN ----
 on_signal() {
   trap '' INT TERM HUP
@@ -477,6 +534,17 @@ on_signal() {
   if [ -n "$tracked_w" ]; then
     stop_watcher
     tracked_w=""
+  fi
+  if [ -n "$wit_open" ] && type count_witness > /dev/null 2>&1; then
+    os_name=$wit_open
+    count_witness
+    case "$wit_shown" in UNREAD) os_count=UNREAD ;; *) os_count="$wit_shown line(s)" ;; esac
+    [ "$keep_roots" = 1 ] && os_count="$os_count, a lower bound"
+    if [ -n "$wit_kept" ]; then
+      echo "WITNESS OF $os_name AT THE SIGNAL: $os_count, kept as $wit_kept"
+    else
+      echo "WITNESS OF $os_name AT THE SIGNAL: $os_count, nothing kept"
+    fi
   fi
   # A PROBE STILL RUNNING IS STOPPED, AND THE FLAGS SET FROM ITS ANSWER, as on
   # the main path; one already stopped there keeps the flags it has.
@@ -1174,42 +1242,17 @@ for f in *.sc *.py; do
   # could not be made, or a file or directory in it that cannot be read,
   # makes the fixture red with witness=UNREAD: absence of readable lines is
   # not evidence that none was written. A copy that fails says NOT KEPT.
-  # AND THE COUNT ENDS IN ONE TEST: whatever fails on the way, what is not a
-  # number at the end is UNREAD. The count reads its file as grep's argument,
-  # so a file that cannot be opened is grep's own status 2; a count is a
-  # status of 0 or 1 with a value of digits only, and anything else is not.
+  # The count is count_witness, above, which the signal path calls too.
   wdir="$run_root/witness/$n"
   wit_unread=""
   rm -rf "$wdir" "$wdir.text"
   mkdir -p "$wdir" || wit_unread="its directory could not be made"
+  # OPEN FROM HERE UNTIL IT IS COUNTED: a signal in between counts it too.
+  wit_open=$n
   THEOURGIA_DEGENERACY_WITNESS="$wdir"; export THEOURGIA_DEGENERACY_WITNESS
   run_tracked "$fixture_limit" "$out/$n.out" "$n" $runner "$f"
   rc=$?
-  wit=""
-  if [ -z "$wit_unread" ]; then
-    if find "$wdir" -type f -exec cat {} + > "$wdir.text" 2>/dev/null; then
-      wit=$(grep -c '' "$wdir.text" 2>/dev/null)
-      wit_rc=$?
-      case "$wit_rc" in 0|1) ;; *) wit="";; esac
-    else
-      wit_unread="a file or directory in it could not be read"
-    fi
-  fi
-  if [ -z "$wit_unread" ]; then
-    case "$wit" in ''|*[!0-9]*) wit_unread="its lines could not be counted";; esac
-  fi
-  [ -n "$wit_unread" ] && wit=0
-  rm -f "$wdir.text"
-  wit_hard=$wit; wit_shown=$wit
-  if [ -n "$wit_unread" ]; then
-    wit_hard=1; wit_shown=UNREAD
-    echo "WITNESS UNREAD for $n: $wit_unread ($wdir)"
-  fi
-  if [ "$wit" != 0 ] || [ -n "$wit_unread" ]; then
-    rm -rf "$out/$n.witness"
-    cp -R "$wdir" "$out/$n.witness" 2>/dev/null || echo "WITNESS NOT KEPT for $n: the copy to $out/$n.witness failed"
-    witnessed="$witnessed $n($wit_shown)"
-  fi
+  count_witness
   sent=$(grep -c "^$n complete" "$out/$n.out")
   # TWO USAGE SHAPES, BECAUSE THERE ARE TWO KINDS OF CALLER. A probe
   # writes a plain `usage:` line for a person; the CLI answers with one

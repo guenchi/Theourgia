@@ -216,6 +216,15 @@
     "  (unless (or (file-exists? \"" name "\") (> k 300))\n"
     "    (sleep (make-time 'time-duration 100000000 0))\n"
     "    (loop (+ k 1))))\n"))
+;; the body of a fixture that runs WRITES with d its witness directory (the
+;; empty string in a preflight, which has none) and then waits to be stopped
+(define (signal-witness-text writes)
+  (string-append
+    "(define d (or (getenv \"THEOURGIA_DEGENERACY_WITNESS\") \"\"))\n"
+    writes
+    "(call-with-output-file \"wait.pid\" (lambda (o) (write (get-process-id) o)) 'replace)\n"
+    "(call-with-output-file \"started\" (lambda (o) (write 1 o)) 'replace)\n"
+    wait-for-go))
 (define fixture-texts
   (list
     (cons "ok.py" "print(\"0 failures\")\nprint(\"ok complete\")\n")
@@ -334,6 +343,18 @@
         "(call-with-output-file \"wait.pid\" (lambda (o) (write (get-process-id) o)) 'replace)\n"
         "(call-with-output-file \"started\" (lambda (o) (write 1 o)) 'replace)\n"
         wait-for-go))
+    ;; THE WITNESS ON A SIGNAL (RS-W signal): each holds the run open as wait does,
+    ;; after writing into the witness directory the runner named: one line, one
+    ;; line in a file then made unreadable, or nothing.
+    (scheme-fixture "sigwitone" (signal-witness-text "(call-with-output-file (string-append d \"/1\") (lambda (p) (display \"FAIL degeneracy: stand-in: before the signal\\n\" p)))\n"))
+    (scheme-fixture "sigwitunread"
+      (signal-witness-text
+        (string-append
+          "(call-with-output-file (string-append d \"/1\") (lambda (p) (display \"FAIL degeneracy: stand-in: before the signal\\n\" p)))\n"
+          "(system (string-append \"chmod 000 '\" d \"/1'\"))\n")))
+    (scheme-fixture "sigwitnone" (signal-witness-text ""))
+    ;; The same, under the name of the runner's second preflight.
+    (scheme-fixture "structure" (signal-witness-text ""))
     ;; Leaves a scheme process behind, started from a shell.
     (scheme-fixture "leaker"
       (string-append
@@ -1316,6 +1337,68 @@
               #t)
         (when (and r (starts-with? (car r) (string-append (cadr c) "/run-"))) (sh "rm -rf " (car r)))
         (when (and r (starts-with? (cadr r) "/tmp/ths.") (<= (string-length (cadr r)) 20)) (sh "rm -rf " (cadr r)))))))
+
+(printf "== RS-W signal: a signal to the runner counts and keeps the running fixture's witness ==\n")
+;; TERM once the inner run has written `started`. -> (started runner-pid? done
+;; rc): RS-15's twenty seconds. PID?: the process that wrote `started` left its
+;; pid in wait.pid. GO?: that process is not a launch the runner stops, so it is
+;; let go right after the signal, and the trap runs when it ends.
+(define (signalled! c pid? go?)
+  (start! c)
+  (let* ((started (await (string-append (car c) "/started") 60))
+         (runner (pid-registered! (string-append (car c) "/runner.pid"))))
+    (when pid? (pid-registered! (string-append (car c) "/wait.pid")))
+    (when (and (integer? runner) (> runner 1)) (signal! runner "TERM"))
+    (when go? (go! c))
+    (let ((done (finished? c 20)))
+      (go! c)
+      (when pid? (stop-pid! (string-append (car c) "/wait.pid")))
+      (list started (integer? runner) done (rc-of c)))))
+;; every line of the inner log that speaks of a witness; the runner's summary
+;; line is lower case and is not reached on a signal
+(define (witness-said c)
+  (filter (lambda (l) (contains? l "WITNESS")) (lines-of (run-log c))))
+(define (roots-gone? c)
+  (let ((r (roots-of c))) (and r (not (file-exists? (car r))) (not (file-exists? (cadr r))))))
+(let* ((c (inner! '("ok.py" "probe-roots.sc" "sigwitone.sc"))) (got (signalled! c #t #f)))
+  (want "RS-W signal: TERM during a fixture that has written one witness line: 143, the runner says the count and where the copy is, the copy holds the file, and both roots are gone"
+        (with-account c
+                      (list got (witness-said c) (entries (string-append (car c) "/out/sigwitone.witness")) (roots-gone? c))
+                      '((#t #t #t 143) ("WITNESS OF sigwitone AT THE SIGNAL: 1 line(s), kept as out/sigwitone.witness") ("1") #t))
+        '((#t #t #t 143) ("WITNESS OF sigwitone AT THE SIGNAL: 1 line(s), kept as out/sigwitone.witness") ("1") #t)))
+(let* ((c (inner! '("ok.py" "probe-roots.sc" "sigwitunread.sc"))) (got (signalled! c #t #f)))
+  (want "RS-W signal: TERM during a fixture whose witness cannot be read: 143, the line says UNREAD and not a count, the runner says why, and both roots are gone"
+        (with-account c
+                      (list got
+                            (and (line-with c "WITNESS UNREAD for sigwitunread: a file or directory in it could not be read") #t)
+                            (and (line-with c "WITNESS OF sigwitunread AT THE SIGNAL: UNREAD, ") #t)
+                            (roots-gone? c))
+                      '((#t #t #t 143) #t #t #t))
+        '((#t #t #t 143) #t #t #t)))
+(let* ((c (inner! '("ok.py" "probe-roots.sc" "sigwitnone.sc"))) (got (signalled! c #t #f)))
+  (want "RS-W signal CONTROL: TERM during a fixture that has written no witness line: 143, the line says 0, and nothing is kept"
+        (with-account c
+                      (list got (witness-said c) (file-exists? (string-append (car c) "/out/sigwitnone.witness")) (roots-gone? c))
+                      '((#t #t #t 143) ("WITNESS OF sigwitnone AT THE SIGNAL: 0 line(s), nothing kept") #f #t))
+        '((#t #t #t 143) ("WITNESS OF sigwitnone AT THE SIGNAL: 0 line(s), nothing kept") #f #t)))
+(let* ((c (inner! '("ok.py" "structure.sc"))) (got (signalled! c #t #f)))
+  (want "RS-W signal CONTROL: TERM during a preflight, which has no witness: 143, the preflight is named and nothing is said of a witness"
+        (with-account c
+                      (list got (and (line-with c "ABORTED AT structure: signal 15") #t) (witness-said c))
+                      '((#t #t #t 143) #t ()))
+        '((#t #t #t 143) #t ())))
+;; AFTER THE LAST COUNT: the runner calls row-baseline-check.sh when the loop is
+;; over, so one that waits holds the run where every fixture has been counted
+;; and none is open. The signal needs no window to hit.
+(let ((c (inner! '("ok.py" "green.sc"))))
+  (spit! (string-append (car c) "/row-baseline-check.sh")
+         "echo 1 > started\ni=0\nwhile [ ! -e go ] && [ \"$i\" -lt 900 ]; do sleep 0.1; i=$((i + 1)); done\nexit 0\n")
+  (let ((got (signalled! c #f #t)))
+    (want "RS-W signal: one that comes after the last fixture was counted names no witness: 143, no launch was running, and nothing is said of one"
+          (with-account c
+                        (list got (and (line-with c "ABORTED AT (no launch running; the last to run was ok): signal 15") #t) (witness-said c))
+                        '((#t #t #t 143) #t ()))
+          '((#t #t #t 143) #t ()))))
 
 (printf "== CLOCK: a clock that cannot be read while stopping a launch is named ==\n")
 ;; A `perl` on PATH that answers the monotonic clock's reading with a word
