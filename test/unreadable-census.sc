@@ -366,7 +366,14 @@
                              (memq (list-ref e 5) categories)
                              (memq (list-ref e 6) '(a b c))
                              (string? (list-ref e 7)) (> (string-length (list-ref e 7)) 0))))
-                 (cdr (assq 'handlers pin))))))
+                 (cdr (assq 'handlers pin))))
+    (map (lambda (e) (list 'unrecorded e))
+         (filter (lambda (e)
+                   (not (and (list? e) (= (length e) 6) (string? (car e)) (list? (cadr e))
+                             (symbol? (caddr e)) (fixnum? (cadddr e))
+                             (memq (list-ref e 4) '(binding use))
+                             (string? (list-ref e 5)) (> (string-length (list-ref e 5)) 0))))
+                 (cdr (assq 'unrecorded pin))))))
 
 ;; ROW (iii): every symbol that is one of the record's raw accessors, with
 ;; where it stands, against the places the pin allows: the record itself
@@ -407,6 +414,7 @@
 (define raw-file (cadr (assq 'file pinned-raw)))
 (define pinned-fields (cdr (assq 'fields pinned-raw)))
 (define pinned-wrappers (cdr (assq 'wrappers pinned-raw)))
+(define pinned-unrecorded (cdr (assq 'unrecorded pin)))
 
 (define files (production-files))
 (define texts (map text-of files))
@@ -529,6 +537,29 @@
                     (else '()))))
       (list '(("platform-numbers.sc" (linux-libc) call-with-input-file))
             '((call-with-input-file "/proc/self/maps" get-string-all))))
+
+;; ---- the unrecorded writes of ffi.sc ------------------------------------
+;;
+;; KEY: NOTHING OF A STORE IS WRITTEN THROUGH THESE NAMES. ffi.sc makes a
+;; directory, makes a file and appends to one without recording the write
+;; for the durability barrier; three procedures offer that to the other
+;; libraries, and two bodies inside ffi.sc take the choice as a flag. Every
+;; occurrence of the five names in every production file, ffi.sc included,
+;; is pinned with its reason in the .sexp's `unrecorded` form, both ways: a
+;; new caller is red, and so is a pin whose place is gone. An import, an
+;; export, a definition's own head and a quoted name are occurrences too, and
+;; a name an import gives one of the five (prefix, rename) counts as it does
+;; for the door; every library is taken to export every name, so one taken
+;; from a third library under a prefix is seen as well.
+;; WHAT THIS DOES NOT SEE: the path an allowed caller is handed, which may be
+;; a store's; and a name built at run time.
+(define unrecorded-names
+  '(mkdir-p-unrecorded! file-ensure-unrecorded! file-append-unrecorded! mkdir-p-body! file-ensure-body!))
+(define (unrecorded-places fs ts syms)
+  (let ((aliases (map (lambda (f t) (cons f (map car (import-aliases (forms-of-text f t) unrecorded-names)))) fs ts)))
+    (filter (lambda (s) (memq (caddr s) (cdr (assoc (car s) aliases)))) syms)))
+(want "UNREC-01 every occurrence of ffi.sc's five unrecorded-write names, per file and enclosing definition, is the pinned one"
+      (presence-diff (unrecorded-places files texts symbols) pinned-unrecorded) '())
 
 ;; ---- the close census (ruling H1) ---------------------------------------
 ;;
@@ -875,6 +906,37 @@
 (want "D1-door CONTROL: a native name in a string or a comment is not a hit"
       (door-diff (insert-before-close log-text "(define (door-quiet) \"file-exists?\")\n  ;; delete-file"))
       '())
+
+;; ---- the unrecorded writes, against a copy of one file changed ---------
+(define (unrecorded-diff rel new pins)
+  (let ((ts (map (lambda (f t) (if (string=? f rel) new t)) files texts)))
+    (let-values (((p h s) (scan-tree files ts)))
+      (presence-diff (unrecorded-places files ts s) pins))))
+(want "UNREC NEGATIVE: an unrecorded append called in log.sc is the one difference"
+      (unrecorded-diff raw-file
+                       (insert-before-close log-text "(define (unrecorded-probe p) (file-append-unrecorded! p (bytevector 1)))")
+                       pinned-unrecorded)
+      (list (list 'unpinned (list raw-file '(unrecorded-probe) 'file-append-unrecorded!) 1)))
+(want "UNREC NEGATIVE: the same reached through a prefix over a library that is not ffi.sc's own is the one difference, at its use"
+      (unrecorded-diff raw-file
+                       (insert-before-close (with-extra-import log-text "(prefix (theourgia third) q:)")
+                                            "(define (unrecorded-prefixed p) (q:file-append-unrecorded! p (bytevector 1)))")
+                       pinned-unrecorded)
+      (list (list 'unpinned (list raw-file '(unrecorded-prefixed) 'q:file-append-unrecorded!) 1)))
+(want "UNREC CONTROL: one of the names in a string or a comment is not an occurrence"
+      (unrecorded-diff raw-file
+                       (insert-before-close log-text "(define (unrecorded-quiet) \"mkdir-p-unrecorded!\")\n  ;; file-ensure-unrecorded!")
+                       pinned-unrecorded)
+      '())
+(want "UNREC NEGATIVE: a new caller inside ffi.sc of a body that takes the flag is the one difference"
+      (unrecorded-diff "ffi.sc"
+                       (insert-before-close (text-of "ffi.sc") "(define (unrecorded-inside p) (file-ensure-body! p #f))")
+                       pinned-unrecorded)
+      '((unpinned ("ffi.sc" (unrecorded-inside) file-ensure-body!) 1)))
+(want "UNREC NEGATIVE: a pin whose place is not in the source is the one difference"
+      (unrecorded-diff raw-file log-text
+                       (cons (list raw-file '(unrecorded-gone) 'mkdir-p-unrecorded! 1 'use "a place that is not there") pinned-unrecorded))
+      (list (list 'not-in-source (list raw-file '(unrecorded-gone) 'mkdir-p-unrecorded!) 1)))
 
 ;; ---- the close census, against a copy of ffi.sc with one close added ---
 (want "D1-close NEGATIVE: a close passed as a value is a site, and unpinned"

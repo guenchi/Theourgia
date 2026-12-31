@@ -1965,3 +1965,30 @@
   ((call-with-lock) current-lock-release 2 escape "the unwind's release on an escape: quiet, so the condition leaving is the one reported")
   ((barrier!) close-port 1 out-of-scope "the injection FIFO's close, not a store entry; barrier! is the fault injection's, outside the door")
   )
+
+;; unrecorded: (file enclosing-definitions name count kind reason)
+;;   every occurrence of the five names through which ffi.sc writes without
+;;   recording the write for the barrier; kind is binding (an import, an
+;;   export or a definition's head) or use. A use's reason says why what it
+;;   writes is nothing of a store.
+(unrecorded
+  ("degeneracy.sc" () file-append-unrecorded! 1 binding "import, for the witness line")
+  ("degeneracy.sc" (degeneracy-witness!) file-append-unrecorded! 1 use "the witness line of a degeneracy violation, in the directory a test run names: no store's file")
+  ("eval-admission.sc" () mkdir-p-unrecorded! 1 binding "import, for the slot directory")
+  ("eval-admission.sc" () file-ensure-unrecorded! 1 binding "import, for the slot files")
+  ("eval-admission.sc" (eval-admit!) mkdir-p-unrecorded! 1 use "the directory of a run root's evaluation slots: no store's directory")
+  ("eval-admission.sc" (eval-admit!) file-ensure-unrecorded! 1 use "an evaluation slot's lock file, under the run root: empty, no store's file")
+  ("ffi.sc" () mkdir-p-unrecorded! 1 binding "export")
+  ("ffi.sc" () file-ensure-unrecorded! 1 binding "export")
+  ("ffi.sc" () file-append-unrecorded! 1 binding "export")
+  ("ffi.sc" (mkdir-p!) mkdir-p-body! 1 use "the recorded form: it passes the flag that records")
+  ("ffi.sc" (mkdir-p-unrecorded!) mkdir-p-unrecorded! 1 binding "the definition's head")
+  ("ffi.sc" (mkdir-p-unrecorded!) mkdir-p-body! 1 use "the unrecorded form itself; its callers are pinned by their own use")
+  ("ffi.sc" (mkdir-p-body!) mkdir-p-body! 1 binding "the definition's head")
+  ("ffi.sc" (hold-point!) file-ensure-unrecorded! 1 use "the .held marker beside a hold point's release file, in an injection build only: no store's file")
+  ("ffi.sc" (file-ensure!) file-ensure-body! 1 use "the recorded form: it passes the flag that records")
+  ("ffi.sc" (file-ensure-unrecorded!) file-ensure-unrecorded! 1 binding "the definition's head")
+  ("ffi.sc" (file-ensure-unrecorded!) file-ensure-body! 1 use "the unrecorded form itself; its callers are pinned by their own use")
+  ("ffi.sc" (file-append-unrecorded!) file-append-unrecorded! 2 binding "the definition's head, and its own quoted name in the refusal of a bad argument: not a call")
+  ("ffi.sc" (file-ensure-body!) file-ensure-body! 1 binding "the definition's head")
+  )
