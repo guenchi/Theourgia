@@ -213,6 +213,8 @@ jobs:
           # caller's locale is untouched. (The step "what this run is on" prints
           # whether that locale exists. Were it missing, bash would keep the
           # caller's: under C the cuts would count bytes and could split one.)
+          # IT CARRIES TEXT: for an output that holds a NUL, grep answers with its
+          # own line, "Binary file ... matches", and that is what is carried.
           keep_ends() (
             LC_ALL=en_US.UTF-8; s=$1; n=${#s}
             if [ "$n" -le 1200 ]; then printf '%s' "$s"
@@ -289,15 +291,18 @@ jobs:
           # annotations of a level per step: past nine, the tenth names the rest.
           void=$(grep -m1 '^void rows:' suite.log || echo "void rows: no line")
           echo "::notice::$(esc "suite counts: $(grep -m1 'fixtures run:' suite.log); fixtures not green: $(grep -c '^RED ' suite.log); unexpected: $unexpected; $void; suite rc $(cat suite.rc); $started to $ended")"
+          # THE LINE IS READ WHOLE and split at its first tab: read with the tab in
+          # IFS would trim one that ends the message, the end of a hard line.
+          tab=$(printf '\t')
           k=0
-          while IFS="$(printf '\t')" read -r fx msg; do
+          while IFS= read -r line; do fx=${line%%"$tab"*}; msg=${line#*"$tab"}
             k=$((k+1)); [ "$k" -le 9 ] || break
             echo "::error::$(esc "UNEXPECTED $fx: $msg")"
           done < errors.txt
           ne=$(wc -l < errors.txt | tr -d ' '); nk=$(wc -l < known.txt | tr -d ' ')
           [ "$ne" -le 9 ] || echo "::error::$(esc "and $((ne - 9)) more unexpected: $(tail -n +10 errors.txt | cut -f1 | tr '\n' ' ')")"
           k=0
-          while IFS="$(printf '\t')" read -r fx msg; do
+          while IFS= read -r line; do fx=${line%%"$tab"*}; msg=${line#*"$tab"}
             k=$((k+1)); [ "$k" -le 8 ] || break
             echo "::notice::$(esc "$fx: $msg")"
           done < known.txt
