@@ -28,11 +28,19 @@
 ;;         whose ratio from its nine readings is not under the bound takes
 ;;         three more rounds, the same R, clock and order, and is judged by
 ;;         each arm's least over all six. One repeat, never a third set; a
-;;         verb under the bound at nine takes nothing more. A least can only
-;;         come down, so growth in both sets stays red. The second set has a
-;;         line of its own. Export-code's is the long one: its three rounds
-;;         took 161 s of wall time and 14 s of CPU (2026-12-31, plain) where
-;;         each other verb's took 2 to 4 s.
+;;         verb under the bound at nine takes nothing more. THE LEAST RESTS ON
+;;         ONE ASSUMPTION: a reading is the arm's cost and what the machine
+;;         added, never less than the cost. Under it a verb that truly grows
+;;         over the bound stays red as long as its small arm has one clean
+;;         reading among the six. Two sets that each read over the bound can
+;;         be green together, when a different arm was slow in each: no
+;;         single cost of each arm gives both, and the six read what is
+;;         there. NOT HELD: a small arm slow in every reading it gets reads
+;;         low, at eighteen as at nine; and an arm whose cost itself moves
+;;         between the sets is outside the assumption, where the mixed least
+;;         says nothing. The second set has a line of its own. Export-code's
+;;         is the long one: its three rounds took 161 s of wall time and 14 s
+;;         of CPU (2026-12-31, plain) where each other verb's took 2 to 4 s.
 ;;         EXPORT-CODE IS READ BY USER CPU (F503) where struct rusage's layout
 ;;         has been read (darwin): its system time, the kernel's per-file
 ;;         writes, is printed beside and judges nothing, and R is calibrated
@@ -79,7 +87,8 @@
 ;;         green after eighteen readings; (b) one that quadruples in both is
 ;;         red after eighteen and no more; (c) one under the bound at nine
 ;;         takes nine; (d) one whose second set alone would be green is red,
-;;         for the verdict is of all six.
+;;         for the verdict is of all six; (e) two sets each over the bound, a
+;;         different arm slow in each, are green together.
 ;;   GR-2  where the work is counted: the path questions an export asks, each
 ;;         counted by the holders it examines (pending-work-counter's `path`),
 ;;         under 2.2 times on the larger store.
@@ -576,6 +585,10 @@
       (second-set-reading "(d)" '((empty 10 10 10 10 10 10 10 10 10) (small 110 110 110 210 210 210 210 210 210)
                                   (large 410 410 410 410 410 410 410 410 410)))
       '(#f 18 #t))
+(want "GR-1e (e) two sets that each read over the bound, the empty arm slow in the first and the large arm in the second, are green together: the six hold one clean reading of each arm"
+      (second-set-reading "(e)" '((empty 210 210 210 10 10 10 10 10 10) (small 310 310 310 310 310 310 310 310 310)
+                                  (large 610 610 610 1210 1210 1210 1210 1210 1210)))
+      '(#t 18 #t))
 
 ;; ---- the work, counted ----------------------------------------------------
 ;; ONE RUN OF A VERB COUNTS EVERY KIND AT ONCE: -> a procedure from a kind to
