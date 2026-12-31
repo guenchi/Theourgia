@@ -149,7 +149,7 @@
 (define (item-plan intents) (list 'plan itemid bfp (cons w 1) intents))
 (define pe (item-ev 2 'plan #f (item-plan (list (cons 0 intent))) "review" bfp (cons w 1)))
 (define member-ev (item-ev 3 0 (cons w 2) (put "Wanted") "review" bfp (cons w 1)))
-(define (batch es) (batch-state 1 (cons receipt-ev es) bfp after '() #t '()))
+(define (batch es) (batch-state 1 (cons receipt-ev es) bfp after '() (lambda (w) 1000) '()))
 (check 'plan-only-is-not-complete (not (eq? (car (batch (list pe))) 'committed)))
 (check 'full-plan-is-complete (eq? (car (batch (list pe member-ev))) 'committed))
 (check 'empty-plan-is-complete

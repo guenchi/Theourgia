@@ -12,17 +12,14 @@
 ;; A TRACKED BATCH STOPPED PART WAY, SENT AGAIN (README, Requests and replay:
 ;; the batch states). A batch is not atomic: an item the store refuses stops
 ;; the rest with the earlier items on disk. Sent again under the same request,
-;; the store's judgement may be `partial` (a prefix on disk) or `planned` (the
-;; receipt alone), each meaning "the rest provably did not run" -- and the
-;; store cannot know that yet: a writer chain cut past the receipt (a sealed
-;; segment torn, a segment missing) reaches the load as an `incomplete` cut and
-;; not as an uncertain interval, so the judgement would claim it anyway. Both
-;; answer unknown, with what the store saw (the indices on disk, for partial).
+;; the store answers unknown, `(batch-open ...)`, with what it saw: the indices
+;; on disk, the first missing item and the position its receipt declared for it.
 ;;
-;;   BP-1  three items, the second refused; sent again: (error unknown (0)),
-;;         and nothing more written
+;;   BP-1  three items, the second refused; sent again: batch-open at item 1's
+;;         position, and nothing more written
 ;;   BP-2  CONTROL: three items that all ran; sent again: a replay
-;;   BP-3  three items, the first refused; sent again: (error unknown)
+;;   BP-3  three items, the first refused; sent again: batch-open at item 0's
+;;         position
 ;;   BP-4  the chain: the receipt and item 0 in segment 2, a later record alone
 ;;         in segment 3 (sealed, the middle), segment 4 current; segment 3 torn:
 ;;         sent again, unknown, the load's incomplete cut said
@@ -85,17 +82,22 @@
 (define (end-of d)
   (let* ((c (run d "" "check")) (w (cadr (assq 'local-writer (cdr c)))))
     (cadr (assq 'end (cdr (assoc w (cadr (assq 'writers (cdr c)))))))))
+;; -> the answer a batch short of item NEXT gets, PRESENT the indices on disk and
+;; W . SEQ the position the receipt declared for NEXT
+(define (open-at present next w seq)
+  (list 'error 'unknown (list 'batch-open (list 'present present) (list 'next next) (list 'at (cons w seq)))))
+(define (writer-of d) (cadr (assq 'local-writer (cdr (run d "" "check")))))
 ;; a batch answer's items, or the answer itself when it is not one
 (define (items a) (if (and (pair? a) (eq? (car a) 'batch) (pair? (cdr a))) (cadr a) (list 'not-a-batch a)))
 
-(want "BP-1 a tracked batch stopped by its second item's refusal, sent again under its request, answers unknown with the indices on disk, and nothing more is written"
+(want "BP-1 a tracked batch stopped by its second item's refusal, sent again under its request, answers unknown with the indices on disk, the first missing item and its position, one past the end, and nothing more is written"
       (let* ((s (store-with-a-block!)) (d (car s)) (a (cadr s)) (cursor (caddr s))
              (intents (format "((set ~s title \"x\") (set \"no-such.1\" title \"y\") (set ~s note \"z\"))" a a))
              (first (run d intents "batch" "--req" "r-p" "--cursor" cursor))
              (end1 (end-of d))
              (again (run d intents "batch" "--req" "r-p" "--cursor" cursor)))
-        (list (map car (items first)) (items again) (= end1 (end-of d))))
-      '((ok error) ((error unknown (0))) #t))
+        (list (map car (items first)) (equal? (items again) (list (open-at '(0) 1 (writer-of d) (+ end1 1)))) (= end1 (end-of d))))
+      '((ok error) #t #t))
 
 (want "BP-2 CONTROL: a tracked batch of three that all ran, sent again under its request, answers a replay"
       (let* ((s (store-with-a-block!)) (d (car s)) (a (cadr s)) (cursor (caddr s))
@@ -106,14 +108,14 @@
               (let ((i (items again))) (and (pair? i) (pair? (car i)) (assq 'replay (cdr (car i)))))))
       '((ok ok ok) (replay #t)))
 
-(want "BP-3 a tracked batch whose first item is refused, sent again under its request, answers unknown, and nothing more is written"
+(want "BP-3 a tracked batch whose first item is refused, sent again under its request, answers unknown with item 0's position, one past the end, and nothing more is written"
       (let* ((s (store-with-a-block!)) (d (car s)) (a (cadr s)) (cursor (caddr s))
              (intents (format "((set \"no-such.1\" title \"y\") (set ~s title \"x\") (set ~s note \"z\"))" a a))
              (first (run d intents "batch" "--req" "r-n" "--cursor" cursor))
              (end1 (end-of d))
              (again (run d intents "batch" "--req" "r-n" "--cursor" cursor)))
-        (list (map car (items first)) (items again) (= end1 (end-of d))))
-      '((error) ((error unknown)) #t))
+        (list (map car (items first)) (equal? (items again) (list (open-at '() 0 (writer-of d) (+ end1 1)))) (= end1 (end-of d))))
+      '((error) #t #t))
 
 ;; ---- the chain cut past the receipt, in process ----------------------------
 ;; the fixture's own machine home, as the command-line rows above use it
@@ -160,7 +162,7 @@
 (want "BP-4 a writer chain whose sealed middle segment past the receipt is torn: four segments, the tear there, the load says the cut, and the batch sent again answers unknown"
       (list (length (segments (car torn) (cadr torn))) (- torn-size (bytevector-length (bytes-of torn-path)))
             (cut-kind torn-after) (and (pair? torn-after) (eq? (car torn-after) 'batch) (cadr torn-after)))
-      '(4 3 torn-in-sealed ((error unknown (0)))))
+      (list 4 3 'torn-in-sealed (list (open-at '(0) 1 (cadr torn) 5))))
 
 (define gone (chain! "gone"))
 (define gone-path (string-append (car gone) "/writers/" (cadr gone) "/" (list-ref (segments (car gone) (cadr gone)) 2)))
@@ -171,7 +173,7 @@
 (want "BP-5 a writer chain whose middle segment past the receipt is removed: four segments before, three after, the load says the cut, and the batch sent again answers unknown"
       (list gone-count (length (segments (car gone) (cadr gone))) (cut-kind gone-after)
             (and (pair? gone-after) (eq? (car gone-after) 'batch) (cadr gone-after)))
-      '(4 3 seq ((error unknown (0)))))
+      (list 4 3 'seq (list (open-at '(0) 1 (cadr gone) 5))))
 
 (system (string-append "rm -rf '" root "'"))
 (printf "\n~a failures\nrows: ~a\nbatch-partial complete\n" bad rows-run)

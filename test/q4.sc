@@ -149,8 +149,8 @@
 
 (define (state n evidence . opts)
   (let ((intervals (if (pair? opts) (car opts) '()))
-        (chain (if (and (pair? opts) (pair? (cdr opts))) (cadr opts) #t)))
-    (batch-state n evidence FP AFTER intervals chain '())))
+        (validated (if (and (pair? opts) (pair? (cdr opts))) (cadr opts) (lambda (w) 1000))))
+    (batch-state n evidence FP AFTER intervals validated '())))
 
 (printf "== Q11: the receipt is checked whole ==\n")
 ;; A receipt read from a log was written by some version of this program,
@@ -222,11 +222,11 @@
 ;; second, different batch under an id that already names one.
 (want "a receipt whose fingerprint disagrees with the request in hand"
       (batch-state 3 (list (receipt-record (list 'batch "b1" "other" AFTER THREE)))
-                   FP AFTER '() #t '())
+                   FP AFTER '() (lambda (w) 1000) '())
       (list 'unknown (list 'req-mismatch "other")))
 (want "TWIN: the same receipt when the fingerprints agree"
       (state 3 (list (receipt-record R)))
-      '(planned))
+      (list 'planned (cons W 14)))
 
 (printf "\n== Q12: the states ==\n")
 ;; NOT-COMMITTED IS A CLAIM ABOUT THE FUTURE OF A CURSOR, not about an
@@ -246,13 +246,13 @@
       '(unknown (receipt-absent)))
 (want "the receipt and nothing else"
       (state 3 (list (receipt-record R)))
-      '(planned))
+      (list 'planned (cons W 14)))
 (want "the receipt and every item"
       (state 3 (list (receipt-record R) (item 0 14) (item 1 15) (item 2 16)))
       (list 'committed '(0 1 2) (cons W 16)))
 (want "the receipt and a prefix of the items"
       (state 3 (list (receipt-record R) (item 0 14) (item 1 15)))
-      '(partial (0 1)))
+      (list 'partial '(0 1) (cons W 16)))
 ;; A SET THAT IS NOT A PREFIX IS NOT "SOMETHING IS MISSING". Items are
 ;; written in index order, so {0,2} is a set no correct execution
 ;; produces and the store may not guess which story it is looking at.
@@ -264,8 +264,8 @@
 ;; PART OF THE WAY. The request declares three items; this receipt
 ;; mentions two. Index 2 is `not-started` as an item -- nothing to
 ;; finish -- but the batch cannot be called `partial` over it, because
-;; `partial` is the claim that the rest provably did not run and the one
-;; record written before anything else does not mention them at all.
+;; `partial` is a claim about the position declared for the next item and
+;; the one record written before anything else declares none for it.
 ;; The fingerprint cannot catch this: it is taken over the request's
 ;; content and the entry list is not part of the content.
 (want "a receipt that covers fewer indices than the request declares"
@@ -297,14 +297,14 @@
                      (item 0 14 'valid-history '() (list RECEIPT-EVENT) 'plan)
                      (item 1 15 'valid-history '() (list RECEIPT-EVENT) 'plan)))
       '(unknown (evidence-names-missing 0)))
-;; AND THE ANSWER IS NOT `planned` EITHER. `planned` says the rest
-;; provably did not run, and a plan record naming index 0 is evidence
+;; AND THE ANSWER IS NOT `planned` EITHER. `planned` says no item is in
+;; the store's history, and a plan record naming index 0 is evidence
 ;; that something once wrote that index down -- which is exactly the
 ;; question `item-naming-missing` asks, and why THAT function must go on
 ;; counting plan records while this one must not.
 (want "TWIN: the receipt alone, with nothing naming an index, is still planned (section-13 L21)"
       (state 2 (list (receipt-record (receipt (list (cons 0 (cons W 13)) (cons 1 (cons W 14)))))))
-      '(planned))
+      (list 'planned (cons W 14)))
 ;; TWIN: THE SAME RECORDS WITH THE SLOT AN EXECUTION USES. Without this
 ;; the row above would pass for an implementation that had stopped
 ;; counting items altogether.
@@ -338,11 +338,11 @@
                               'valid-history #t '())))
         (batch-state 1 (list (receipt-record (receipt (list (cons 0 (cons W 13)))))
                              plan-rec member-rec)
-                     FP AFTER '() #t '()))
+                     FP AFTER '() (lambda (w) 1000) '()))
       (list 'committed '(0) (cons W 15)))
 ;; A HALF-PLANNED BATCH: item 0 ran, item 1 only wrote its plan. The
-;; plan record names index 1, so `partial` -- which claims the rest
-;; provably did not run -- is not available.
+;; plan record names index 1, so `partial` -- which claims the rest is
+;; not in the store's history -- is not available.
 (want "an item that only planned does not extend the prefix"
       (state 2 (list (receipt-record (receipt (list (cons 0 (cons W 13)) (cons 1 (cons W 14)))))
                      (item 0 14 'valid-history '() (list RECEIPT-EVENT) 'single)
@@ -350,17 +350,44 @@
       '(unknown (evidence-names-missing 1)))
 
 (printf "\n== Q12': partial asks for four things, not one ==\n")
-;; (i) the chain must read to its end, or "there are no records past
-;; here" is a statement about how far the READER got.
-(want "a prefix, but the writer chain does not read to its end"
-      (state 3 (list (receipt-record R) (item 0 14) (item 1 15)) '() #f)
-      '(unknown (chain-unreadable)))
+;; (i) the position declared for the first missing item must be inside its
+;; writer's validated history, so that another record holds it. Item 2 goes
+;; at 16; a history validated to 15 ends one below.
+(want "a prefix, and the missing item's position one past the validated history"
+      (state 3 (list (receipt-record R) (item 0 14) (item 1 15)) '() (lambda (w) 15))
+      (list 'unknown (list 'batch-open '(present (0 1)) '(next 2) (list 'at (cons W 16)))))
+(want "TWIN: the same prefix with the history validated to exactly that position"
+      (state 3 (list (receipt-record R) (item 0 14) (item 1 15)) '() (lambda (w) 16))
+      (list 'partial '(0 1) (cons W 16)))
+(want "a prefix, and a writer whose validated history cannot be told"
+      (state 3 (list (receipt-record R) (item 0 14) (item 1 15)) '() (lambda (w) #f))
+      (list 'unknown (list 'batch-open '(present (0 1)) '(next 2) (list 'at (cons W 16)))))
+;; THE POSITION IS THE ENTRY'S. The batch's cursor is 12, so counting from it
+;; puts item 1 at 15; this receipt declares it at 21.
+(want "entries that are not consecutive: the position asked is the entry's own"
+      (state 2 (list (receipt-record (receipt (list (cons 0 (cons W 13)) (cons 1 (cons W 20))))) (item 0 14))
+             '() (lambda (w) 15))
+      (list 'unknown (list 'batch-open '(present (0)) '(next 1) (list 'at (cons W 21)))))
+;; THE PROCEDURE IS NOT CALLED WHERE NO CLAIM IS AT STAKE. A batch that is
+;; complete, and one an earlier rule has answered, do not wait on it.
+(define (never-called w) (assertion-violation 'validated "called" w))
+(want "a committed batch, and one with no receipt, do not ask for the validated history"
+      (list (state 3 (list (receipt-record R) (item 0 14) (item 1 15) (item 2 16)) '() never-called)
+            (state 3 (list (item 0 14)) '() never-called))
+      (list (list 'committed '(0 1 2) (cons W 16)) '(unknown (receipt-absent))))
 ;; (ii) nothing anywhere may name a missing index. A record set aside as
 ;; superseded says nothing about what the batch did, and everything about
 ;; whether the index it names is really untouched.
 (want "a prefix, but a superseded record names the missing index"
       (state 3 (list (receipt-record R) (item 0 14) (item 1 15)
                      (item 2 16 'valid-history '(superseded))))
+      '(unknown (evidence-names-missing 2)))
+;; AND THAT ANSWERS BEFORE THE POSITION IS ASKED ABOUT: the reason names
+;; the evidence, whether or not the history reaches the position.
+(want "TWIN: the same with the missing item's position not validated"
+      (state 3 (list (receipt-record R) (item 0 14) (item 1 15)
+                     (item 2 16 'valid-history '(superseded)))
+             '() (lambda (w) 15))
       '(unknown (evidence-names-missing 2)))
 ;; (iii) each missing index is asked about ITS OWN cursor. The batch's
 ;; cursor is 12 and it is clear of this stretch; the missing item's
@@ -370,10 +397,14 @@
       (state 3 (list (receipt-record R) (item 0 14) (item 1 15))
              (list (list W 16 18)))
       (list 'unknown (list 'range-overlaps (list W 16 18))))
+(want "TWIN: the same stretch with the missing item's position not validated"
+      (state 3 (list (receipt-record R) (item 0 14) (item 1 15))
+             (list (list W 16 18)) (lambda (w) 15))
+      (list 'unknown (list 'range-overlaps (list W 16 18))))
 (want "TWIN: a stretch that ends below the missing item's cursor is not in the way"
       (state 3 (list (receipt-record R) (item 0 14) (item 1 15))
              (list (list W 10 14)))
-      '(partial (0 1)))
+      (list 'partial '(0 1) (cons W 16)))
 ;; AND THAT SAME STRETCH IS NOT CLEAR OF THE BATCH'S OWN CURSOR, which is
 ;; 12. So the two rows above differ in nothing but which cursor was
 ;; asked, and the per-item cursor is what the receipt is FOR: without it
@@ -414,6 +445,13 @@
       (state 3 (list (receipt-record R-FOREIGN) (item 0 14) (item 1 15)
                      (foreign-item 2 40 (list (cons W 99) RECEIPT-EVENT))))
       (list 'committed '(0 1 2) (cons "otherwrt" 40)))
+;; THE WRITER ASKED ABOUT IS THE MISSING ITEM'S. Its entry names another
+;; writer, whose history ends one below the position; the receipt's own
+;; writer reaches far past any number here.
+(want "the missing item declared on another writer: that writer's history is the one asked"
+      (state 3 (list (receipt-record R-FOREIGN) (item 0 14) (item 1 15))
+             '() (lambda (w) (if (string=? w "otherwrt") 39 1000)))
+      (list 'unknown (list 'batch-open '(present (0 1)) '(next 2) (list 'at (cons "otherwrt" 40)))))
 ;; TWIN: and on the receipt's own writer, after it, the log's order IS
 ;; the link -- repeating it in `deps` would be a second supplier of an
 ;; ordering the sequence already gives.
@@ -422,9 +460,26 @@
                      (item 2 16 'valid-history '() '())))
       (list 'committed '(0 1 2) (cons W 16)))
 
+(printf "\n== Q12': an item stands where its receipt declared it ==\n")
+;; The write path appends an item at its declared cursor's sequence plus one
+;; or not at all. A record that says every other thing item 1 would say, one
+;; position higher, came another way: it neither makes the item present nor
+;; stands for whatever holds the item's position.
+(define (item-1-at seq)
+  (make-evidence (cons W seq)
+                 (list WHO (cons W (list 'batch "b1" 1)) 'single FP #f (cons W 14))
+                 (list RECEIPT-EVENT) (list 'set "b" "t" "x") 'valid-history #t '()))
+(want "a single record under item 1's identity one position above its declared one"
+      (state 3 (list (receipt-record R) (item 0 14) (item-1-at 16)))
+      (list 'unknown (list 'item-misplaced (cons W 16))))
+(want "TWIN: the same record at its declared position is the item"
+      (state 3 (list (receipt-record R) (item 0 14) (item-1-at 15)))
+      (list 'partial '(0 1) (cons W 16)))
+
 (printf "\n== Q12': planned is partial with k = -1 ==\n")
-;; "The receipt is durable and items 0..k ran, and the rest provably did
-;; not" is what `partial` says; `planned` is that sentence with k = -1.
+;; "Items 0..k are in the store's history, the next one's position is held
+;; by another record, and the rest is not in it" is what `partial` says;
+;; `planned` is that sentence with k = -1.
 ;; They pass the same tests. An arm that answered `planned` on the
 ;; strength of an empty item list alone would be answering "nothing that
 ;; I can READ ran" -- a torn record leaves an uncertain stretch and no
@@ -434,12 +489,12 @@
 (want "the receipt alone, with a stretch over the first item's position"
       (state 3 (list (receipt-record R)) (list (list W 13 20)))
       (list 'unknown (list 'range-overlaps (list W 13 20))))
-(want "the receipt alone, with the writer chain unreadable"
-      (state 3 (list (receipt-record R)) '() #f)
-      '(unknown (chain-unreadable)))
-(want "TWIN: the receipt alone with neither is planned"
-      (state 3 (list (receipt-record R)))
-      '(planned))
+(want "the receipt alone, and the first item's position one past the validated history"
+      (state 3 (list (receipt-record R)) '() (lambda (w) 13))
+      (list 'unknown (list 'batch-open '(present ()) '(next 0) (list 'at (cons W 14)))))
+(want "TWIN: the receipt alone with the history validated to that position is planned"
+      (state 3 (list (receipt-record R)) '() (lambda (w) 14))
+      (list 'planned (cons W 14)))
 
 (printf "\n== Q12': the receipt must match the request in both directions ==\n")
 ;; A receipt listing MORE indices than the request describes a different
@@ -486,7 +541,7 @@
 (want "a retry that cannot say how many items the batch has is refused, by name"
       (guard (e ((assertion-violation? e) (list (condition-who e) (condition-message e)))
                 (#t (list 'some-other-condition)))
-        (batch-state #f (list (receipt-record R)) FP AFTER '() #t '()))
+        (batch-state #f (list (receipt-record R)) FP AFTER '() (lambda (w) 1000) '()))
       '(batch-state "the request's item count is required"))
 
 (printf "\n== Q12': unreadable outranks every comparison ==\n")
@@ -497,12 +552,12 @@
 (want "a quarantined item beside a fingerprint that disagrees"
       (batch-state 3 (list (receipt-record (list 'batch "b1" "other" AFTER THREE))
                            (item 0 14 'quarantined))
-                   FP AFTER '() #t '())
+                   FP AFTER '() (lambda (w) 1000) '())
       (list 'unknown (list 'quarantined (cons W 14))))
 (want "TWIN: with the item readable, the fingerprint is what answers"
       (batch-state 3 (list (receipt-record (list 'batch "b1" "other" AFTER THREE))
                            (item 0 14))
-                   FP AFTER '() #t '())
+                   FP AFTER '() (lambda (w) 1000) '())
       (list 'unknown (list 'req-mismatch "other")))
 ;; A duplicate receipt outranks even that: there is no receipt to compare
 ;; a fingerprint against when there are two of them.
@@ -511,7 +566,7 @@
                            (make-evidence (cons W 20)
                                           (list WHO (cons W "b1") 'plan FP #f AFTER)
                                           '() (receipt '()) 'valid-history #t '()))
-                   FP AFTER '() #t '())
+                   FP AFTER '() (lambda (w) 1000) '())
       (list 'unknown (list 'batch-duplicate (cons W 20))))
 
 (printf "\n~a failures\n" bad)

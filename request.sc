@@ -781,7 +781,11 @@
   ;; for the same reason: a store that cannot say what it holds must not
   ;; answer a question about what the client did. Everything unreadable,
   ;; contested or waiting is `unknown` before any comparison is made.
-  (define (batch-state n evidence fingerprint after intervals chain-readable? successors)
+  ;;
+  ;; `validated` answers, for a writer, the last sequence of that writer's
+  ;; validated history, or #f when it cannot say. Only batch-progress
+  ;; calls it, and only for the first missing item.
+  (define (batch-state n evidence fingerprint after intervals validated successors)
     ;; THE SIZE IS NOT OPTIONAL. A retry holds the request, so it knows
     ;; how many items the batch has; without it the coverage test and
     ;; every missing-index test have nothing to range over and quietly
@@ -843,9 +847,9 @@
         ;; batch covers. An index below n that the receipt never lists is
         ;; `not-started` as an ITEM -- there is nothing to finish -- but
         ;; it is not a hole the batch can be `partial` over, because
-        ;; partial means "the rest have provably not run" and the
-        ;; receipt, the one thing written before anything else, does not
-        ;; mention them. The fingerprint cannot catch this: it is taken
+        ;; partial is a claim about the position the receipt declared for
+        ;; the next item, and for this index it declared none. The
+        ;; fingerprint cannot catch this: it is taken
         ;; over the request's content, and the entry list is not part of
         ;; the content.
         ((uncovered-index receipt n)
@@ -868,7 +872,14 @@
                          (not (equal? (car a) who))
                          (not (equal? (actor-after a) (receipt-item-after receipt i)))))) items))
          => (lambda (e) (list 'unknown (list 'item-mismatch (ev-event e)))))
-        (else (batch-progress receipt n items intervals chain-readable? successors
+        ;; 7. AN ITEM OF ONE RECORD STANDS WHERE THE RECEIPT DECLARED IT.
+        ;; The writer appends item k at its declared cursor's sequence plus
+        ;; one or not at all, so a record under the item's identity anywhere
+        ;; else did not come from the batch's loop. It is not counted as the
+        ;; item, and the batch has no answer while it is there.
+        ((misplaced-single items receipt)
+         => (lambda (e) (list 'unknown (list 'item-misplaced e))))
+        (else (batch-progress receipt n items intervals validated successors
                               (receipt-event evidence))))))
 
   (define (identity-index e)
@@ -884,6 +895,22 @@
         ((null? es) #f)
         ((not (identity-index (car es))) (ev-event (car es)))
         (else (loop (cdr es))))))
+
+  ;; The event of the first `single` record that is not at its entry's
+  ;; writer and its entry's sequence plus one, or #f. Asked after the
+  ;; comparison of cursors, so every record here has an entry. A record of
+  ;; an item that is several records (its plan, a member) is not asked: the
+  ;; receipt declares one cursor per item, not one per record.
+  (define (misplaced-single items receipt)
+    (let ((e (find (lambda (e)
+                     (and (eq? (actor-sub (ev-actor e)) 'single)
+                          (not (equal? (ev-event e)
+                                       (position-after (receipt-item-after receipt (identity-index e)))))))
+                   items)))
+      (and e (ev-event e))))
+
+  ;; The position a record written against a cursor takes.
+  (define (position-after cursor) (cons (car cursor) (+ (cdr cursor) 1)))
 
   ;; THE BATCH LAYER READS INDICES FROM IDENTITIES, and these are its own
   ;; versions of the three questions the plan layer asks about
@@ -999,10 +1026,12 @@
         ((receipt-covers? receipt i) (loop (+ i 1)))
         (else i))))
 
-  ;; Rules 7 to 9: how far it got.
-  ;; PLANNED AND PARTIAL ARE THE SAME CLAIM WITH A DIFFERENT k. "The
-  ;; receipt is durable and items 0..k ran, and the rest provably did
-  ;; not" is what `partial` says; `planned` is that sentence with k = -1.
+  ;; How far it got.
+  ;; PLANNED AND PARTIAL ARE THE SAME CLAIM WITH A DIFFERENT k. "Items
+  ;; 0..k are in the store's history, the position declared for the next
+  ;; one is held by another record, and so the rest of the batch is not in
+  ;; that history and the store will not add it" is what `partial` says;
+  ;; `planned` is that sentence with k = -1.
   ;; They therefore have to pass the same tests, and an arm that answered
   ;; `planned` on the strength of an empty item list alone was answering
   ;; "nothing that I can READ ran" -- a record whose bytes are torn
@@ -1010,7 +1039,7 @@
   ;; invisible to every test that looks at records and visible only to
   ;; the one that looks at intervals. A client reading `planned` starts
   ;; at index 0.
-  (define (batch-progress receipt n items intervals chain-readable? successors receipt-id)
+  (define (batch-progress receipt n items intervals validated successors receipt-id)
     (let ((present (item-present-indices items)))
       (cond
         ;; A SET THAT IS NOT A PREFIX IS NOT "SOMETHING IS MISSING". The
@@ -1028,22 +1057,42 @@
          (list (quote committed) present
                (if (= n 0) receipt-id (item-completion-event items (- n 1)))))
         ;; PARTIAL IS THE STRONGEST CLAIM HERE and it asks for four
-        ;; things, not one. Each missing index must be clear of every
-        ;; uncertain stretch AT THE CURSOR THE RECEIPT RECORDED FOR IT;
-        ;; the writer chain must read to its end, or "there are no
-        ;; records past here" is a statement about how far the reader
-        ;; got; and nothing anywhere in the history may name a missing
-        ;; index, including records set aside as superseded or
-        ;; mismatched -- those are not evidence of what ran, but they are
-        ;; evidence that something once wrote that index down.
-        ((not chain-readable?)
-         (list (quote unknown) (list (quote chain-unreadable))))
+        ;; things, not one. The present indices are a prefix. Nothing
+        ;; anywhere in the history may name a missing index, including
+        ;; records set aside as superseded or mismatched -- those are not
+        ;; evidence of what ran, but they are evidence that something once
+        ;; wrote that index down. Each missing index must be clear of every
+        ;; uncertain stretch AT THE CURSOR THE RECEIPT RECORDED FOR IT. And
+        ;; the first missing item's position must be taken, below.
         ((item-naming-missing items present n)
          => (lambda (i) (list (quote unknown) (list (quote evidence-names-missing) i))))
         ((missing-index-overlap receipt present n intervals successors)
          => (lambda (clash) (list (quote unknown) (list (quote range-overlaps) clash))))
-        ((null? present) (list (quote planned)))
-        (else (list (quote partial) present)))))
+        ;; THE CLAIM RESTS ON ONE FACT OF THE LOG: the position the receipt
+        ;; declared for the first missing item is inside its writer's
+        ;; validated history. The batch's loop writes that item there or
+        ;; nowhere, the record there is not the item's (it would be
+        ;; evidence, and answered above), and the loop writes no later item
+        ;; without it. Where the position is past what is validated, nothing
+        ;; this store holds says whether the item was once written there, so
+        ;; the answer is unknown and names the position.
+        ;;
+        ;; THE CLAIM IS ABOUT THE STORE'S HISTORY, not about what a process
+        ;; once did: a record cut away without a trace is outside it. It
+        ;; carries the position, for the caller that has to make the history
+        ;; up to it durable before repeating the word.
+        ;;
+        ;; The position is the entry's, not the batch's cursor plus a count:
+        ;; the receipt says where each item goes, and on which writer.
+        (else
+         (let* ((next (length present))
+                (at (position-after (receipt-item-after receipt next)))
+                (end (validated (car at))))
+           (cond
+             ((not (and end (>= end (cdr at))))
+              (list 'unknown (list 'batch-open (list 'present present) (list 'next next) (list 'at at))))
+             ((null? present) (list 'planned at))
+             (else (list 'partial present at))))))))
 
   ;; Each missing index is asked about its OWN cursor. Taking the
   ;; batch's cursor for all of them would test a position no missing item

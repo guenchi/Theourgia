@@ -3604,13 +3604,15 @@
         ;; items live under identities of their own, so the evidence has
         ;; to be gathered for both and the rules that decide it are the
         ;; receipt's, not a plan's.
+        ;; No writer's validated history is told to the judgement here, so
+        ;; a batch short of its last item answers unknown (batch-open ...).
         ((and plan-size (not (and (> (length marks) 1) (eq? (cadr marks) 'plan))))
          (batch-verdict
            (batch-state plan-size
                         (fork-witnessed provider delivered
                           (batch-evidence store identity req plan-size delivered
                                           (if (pair? marks) (car marks) '())))
-                        fingerprint after (car loaded) #t (car successors))))
+                        fingerprint after (car loaded) (lambda (w) #f) (car successors))))
         (else
          (request-decision identity fingerprint (write-request-who req) after
                            (fork-witnessed provider delivered
