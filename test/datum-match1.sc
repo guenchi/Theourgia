@@ -34,4 +34,8 @@
 (want "CD-10 changed doc does not inherit anonymous identity"
       (datum-match '(("a.1" (A) ";; old\n" ())) '((#f (A) ";; new\n" ()))) '(#f))
 (printf "~a failures\ndatum-match1 complete\n" bad)
-(exit (if (zero? bad) 0 1))
+;; A CHECK OF THE HARNESS, NOT FOR MERGING: a fixture that ends red with its
+;; sentinel printed, no failure counted and no hard line, so that a reader sees
+;; what the annotation of such a red carries.
+(printf "NOT A READING: this fixture ends with status 2 on purpose, to show what the annotation carries~%")
+(exit 2)
