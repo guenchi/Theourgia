@@ -3442,8 +3442,11 @@
   ;; not exist could only ever be wrong: set to 1 it makes the decision
   ;; look for sub-operation 0 and find a record that calls itself
   ;; `single`, which reads as a plan with a hole in it.
+  ;; THE ID IS A STRING. An item's identity, `(batch <id> <k>)`, is derived
+  ;; from the batch's string id by the batch's own loop (item-actor) and is
+  ;; never a request's.
   (define (make-write-request who verb args req-id after)
-    (unless (req-id-ok? req-id)
+    (unless (req-id-string? req-id)
       (assertion-violation 'make-write-request "not a request id" req-id))
     (unless (and (pair? after) (string? (car after))
                  (integer? (cdr after)) (exact? (cdr after)))
@@ -4094,7 +4097,31 @@
   ;; ...))`, so a cost that grows inside one request shows as a rising series.
   ;; Unset, every wrapper here is the expression it wraps.
 
+  ;; WHAT THE ENTRY REFUSES BEFORE ANYTHING OF THE STORE IS READ OR LOCKED:
+  ;; a write that would put a record under an identity the store did not
+  ;; derive. A request's id is a string (make-write-request checks it where
+  ;; the request is built; it is checked again here because a request is a
+  ;; list anyone can build). A caller's actor of a request actor's shape is a
+  ;; record's statement that a request wrote it, and with no request the
+  ;; actor is written as given (the run-intents! call below). with-store-write
+  ;; is the one entry of the library's appends, so past it a request actor is
+  ;; request-actor's or item-actor's. Checks in the body and not contracts:
+  ;; the exactly-once judgement rests on them.
+  ;; -> ((error bad-request (reason ...))) or #f
+  (define (write-entry-refusal actor req)
+    (cond
+      ((and req (not (req-id-string? (write-request-req-id req))))
+       (list (list 'error 'bad-request (list 'reason 'request-id-not-a-string))))
+      ((request-actor? actor)
+       (list (list 'error 'bad-request (list 'reason 'actor-is-a-request))))
+      (else #f)))
+
   (define (with-store-write store proc . rest)
+    (or (write-entry-refusal (if (null? rest) "unknown" (car rest))
+                             (and (pair? rest) (pair? (cdr rest)) (cadr rest)))
+        (apply with-store-write/entered store proc rest)))
+
+  (define (with-store-write/entered store proc . rest)
     (let ((actor (if (null? rest) "unknown" (car rest)))
           (req (and (pair? rest) (pair? (cdr rest)) (cadr rest)))
           (preflight (and (> (length rest) 2) (list-ref rest 2)))

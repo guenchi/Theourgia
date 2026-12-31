@@ -37,12 +37,16 @@
 ;;   BP-9  a record under item 1's identity away from its declared position
 ;;   BP-10 the barrier before the claim: the record in the position is counted;
 ;;         BP-10p the same for planned
+;;   LW-1  a request's id is a string: an item's identity is refused where a
+;;         request is built
+;;   LW-2  and at the store's write entry, in a request built by hand
+;;   LW-3  a caller's actor of a request actor's shape is refused at the entry
 (import (chezscheme) (theourgia rpc)
         (only (theourgia log) log-clock registry-path discover-prefix discovery-end-seq segment-file-name
               log-begin log-end! session-view session-append! session-commit! make-frame
               view-writer view-expect-seq view-revision view-epoch adopt-needed?)
         (only (theourgia reduce) block-id reduce-applied-cut)
-        (only (theourgia store) open-and-reduce store-adopt! make-write-request request-verdict)
+        (only (theourgia store) open-and-reduce store-adopt! make-write-request request-verdict with-store-write)
         (only (theourgia evidence-index) indexed-records))
 ;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
 ;; checked before any shell command is built from them.
@@ -339,6 +343,34 @@
       (list (- (log-end (car bp10p) (cadr bp10p)) (p-of bp10p)) bp10p-before bp10p-again
             (- (written-mark (cadr bp10p)) (p-of bp10p)))
       '(1 0 ((error planned (applied 0) (next 0) (present ()))) 1))
+
+;; ---- the write path writes no identity it did not derive --------------------
+(want "LW-1 a request built with a batch item's identity for its id raises; CONTROL: with a string it is built"
+      (list (guard (e ((assertion-violation? e) (list (condition-who e) (condition-message e))))
+              (make-write-request "tester" 'set '() '(batch "R" 1) '("w" . 1)))
+            (list-ref (make-write-request "tester" 'set '() "R" '("w" . 1)) 4))
+      '((make-write-request "not a request id") "R"))
+
+(define lw (stopped! "r-lw"))
+(run (car lw) "" "insert" "--under" "root" "--title" "B")
+(define lw-actor
+  (let ((receipt-actor (cadr (car (indexed-records (car lw) (cons (cadr lw) "r-lw"))))))
+    (list (car receipt-actor) (cons (cadr lw) '(batch "r-lw" 1)) 'single (list-ref receipt-actor 3) #f
+          (cons (cadr lw) (+ 1 (p-of lw))))))
+(define (one-insert title) (lambda (state view) (list (list 'insert 'root #f (list (cons 'kind 'section) (cons 'title title))))))
+(define (end-past-p) (- (log-end (car lw) (cadr lw)) (p-of lw)))
+(want "LW-2 the write entry handed a request list built by hand with an item's identity for its id: refused by name, nothing written"
+      (let* ((e0 (end-past-p))
+             (a (with-store-write (car lw) (one-insert "C") "tester"
+                                  (list 'write-request "tester" 'insert '() '(batch "r-lw" 1) (cons (cadr lw) (+ 1 (p-of lw)))))))
+        (list a e0 (end-past-p)))
+      '(((error bad-request (reason request-id-not-a-string))) 2 2))
+(want "LW-3 the write entry handed, with no request, the actor item 1 would carry: refused by name, nothing written; CONTROL: the same call with a string actor writes"
+      (let* ((a (with-store-write (car lw) (one-insert "C") lw-actor))
+             (e1 (end-past-p))
+             (b (with-store-write (car lw) (one-insert "C") "tester")))
+        (list a e1 (map car b) (end-past-p)))
+      '(((error bad-request (reason actor-is-a-request))) 2 (ok) 3))
 
 (system (string-append "rm -rf '" root "'"))
 (printf "\n~a failures\nrows: ~a\nbatch-partial complete\n" bad rows-run)

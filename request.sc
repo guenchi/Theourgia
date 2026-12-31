@@ -36,7 +36,7 @@
 ;; words against a different cursor are a different request.
 (library (theourgia request)
   (export request-fingerprint request-identity identity=?
-          req-id-ok? actor-identity actor-fingerprint actor-sub
+          req-id-ok? req-id-string? actor-identity actor-fingerprint actor-sub
           plan? plan-consumes consumes? plan-member-intent
           actor-plan-event actor-after request-actor?
           make-evidence ev-event ev-actor ev-deps ev-payload ev-placement

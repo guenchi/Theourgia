@@ -562,7 +562,7 @@
     (lambda (p) (let loop ((acc '())) (let ((x (read p))) (if (eof-object? x) (reverse acc) (loop (cons x acc))))))))
 (define (test-file? f) (and (>= (string-length f) 5) (string=? (substring f 0 5) "test/")))
 (define test-call-files
-  '("test/adopt1.sc" "test/code-import.sc" "test/commit-consumes.sc" "test/commit-premises.sc" "test/commit-text-mode.sc" "test/completion-stale.sc" "test/context-targeting.sc" "test/datum-import.sc" "test/datum-metadata1.sc" "test/derived-relations.sc" "test/doc-predicate.sc" "test/empty-plan.sc" "test/evidence-cli1-hang/holder.sc" "test/evidence-index1.sc" "test/md2.sc" "test/name-use-verbs.sc" "test/q7.sc" "test/q8.sc" "test/read1.sc" "test/resident.sc" "test/snap1.sc" "test/store-rules.sc" "test/store1.sc" "test/unreadable-adopt.sc" "test/view-fields.sc" "test/view-rpc.sc"))
+  '("test/adopt1.sc" "test/batch-partial.sc" "test/code-import.sc" "test/commit-consumes.sc" "test/commit-premises.sc" "test/commit-text-mode.sc" "test/completion-stale.sc" "test/context-targeting.sc" "test/datum-import.sc" "test/datum-metadata1.sc" "test/derived-relations.sc" "test/doc-predicate.sc" "test/empty-plan.sc" "test/evidence-cli1-hang/holder.sc" "test/evidence-index1.sc" "test/md2.sc" "test/name-use-verbs.sc" "test/q7.sc" "test/q8.sc" "test/read1.sc" "test/resident.sc" "test/snap1.sc" "test/store-rules.sc" "test/store1.sc" "test/unreadable-adopt.sc" "test/view-fields.sc" "test/view-rpc.sc"))
 (define (calls-in form)
   (cond ((pair? form) (+ (if (eq? (car form) 'with-store-write) 1 0)
                          (let loop ((f form) (n 0)) (if (pair? f) (loop (cdr f) (+ n (calls-in (car f)))) n))))
@@ -633,6 +633,71 @@
                              (with-store-write "s" (lambda (st v) '()))
                              (define (with-store-write store proc) proc))))
       '(("x.sc" extra) ("x.sc" <toplevel>)))
+
+;; ---- C48b-9: the routes of an append, pinned ----------------------------------------------------------------
+
+;; A record's actor says which request wrote it, and with-store-write's entry
+;; refuses the two ways a caller could hand it an identity the store did not
+;; derive. That refusal covers every append only while the library builds a
+;; frame at the two sites below that entry and nowhere else. Each name of the
+;; route is listed with every place that holds it, by file and top-level
+;; definition: a third make-frame site, or a new caller of any step, turns
+;; this red, and whoever adds one says where its actor comes from.
+;;   append-payload!          the plan's or the receipt's record: request-actor
+;;   one-intent!              its caller's: item-actor from run-items!, and
+;;                            run-intents!'s own argument
+;;   run-intents!             request-actor's, or, with no request, the
+;;                            caller's own actor, which the entry has judged
+(define append-route
+  '(make-frame session-append! append-payload! one-intent! run-intents! run-items!
+    write-batch! write-plan-then! complete-plan! with-store-write/entered))
+(define append-places
+  '((append-payload! "store.sc" write-batch!)
+    (append-payload! "store.sc" write-plan-then!)
+    (complete-plan! "store.sc" with-store-write/entered)
+    (make-frame "store.sc" append-payload!)
+    (make-frame "store.sc" one-intent!)
+    (one-intent! "store.sc" run-intents!)
+    (one-intent! "store.sc" run-items!)
+    (run-intents! "store.sc" complete-plan!)
+    (run-intents! "store.sc" with-store-write/entered)
+    (run-intents! "store.sc" write-plan-then!)
+    (run-items! "store.sc" write-batch!)
+    (session-append! "store.sc" append-payload!)
+    (session-append! "store.sc" one-intent!)
+    (with-store-write/entered "store.sc" with-store-write)
+    (write-batch! "store.sc" with-store-write/entered)
+    (write-plan-then! "store.sc" with-store-write/entered)))
+;; every occurrence of a route name in FORM, called or handed on; a quoted one
+;; is data (the name a raise reports), not a use
+(define (route-names form)
+  (cond ((and (pair? form) (eq? (car form) 'quote)) '())
+        ((pair? form) (append (route-names (car form)) (route-names (cdr form))))
+        ((memq form append-route) (list form))
+        (else '())))
+;; the library's name, exports and imports hold names and no uses
+(define (route-places f forms)
+  (apply append
+    (map (lambda (top)
+           (apply append
+             (map (lambda (d)
+                    (map (lambda (n) (list n f (or (form-name d) '<toplevel>)))
+                         (route-names (if (form-name d) (cddr d) d))))
+                  (if (and (pair? top) (eq? (car top) 'library)) (cddddr top) (list top)))))
+         forms)))
+(define (route-reading files reader)
+  (list-sort key<? (apply append (map (lambda (f) (route-places f (reader f)))
+                                      (filter (lambda (f) (not (test-file? f))) files)))))
+(want "C48b-9 every place of a product source that names a step of an append's route is the pinned list's"
+      (route-reading (source-files) read-source)
+      append-places)
+(want "C48b-9 CONTROL: a frame built in another definition, and a step handed on as a value, are both found; an import, a definition's head and a quoted name are not"
+      (route-reading '("x.sc" "test/y.sc")
+                     (lambda (f) '((library (x) (export make-frame) (import (only (theourgia log) make-frame))
+                                     (define (third a) (make-frame a))
+                                     (define hand (list run-intents!))
+                                     (define (one-intent! s) (assertion-violation 'one-intent! "no" s))))))
+      '((make-frame "x.sc" third) (run-intents! "x.sc" hand)))
 
 ;; ---- C48b-5b: every answer of a request that carried premises -------------------------------------------------
 ;;

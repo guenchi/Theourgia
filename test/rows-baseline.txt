@@ -8,7 +8,7 @@ ascii-only 16 22 1956b5d6591aa3f1f33f056a2fcd0eae
 ast-spans 72 79 dd7a665d8a250902de6ca7fa4da05dc5
 attest-model 65 68 32f616f1b8a9ec58ec90bd74595c137b
 baseline-rules 34 37 7eb4a680097a8607f9d1f4da7cedeef5
-batch-partial 12 21 86ccd4b395567794588229c9c9b4ef97
+batch-partial 15 24 b44868f78dfc08abb6ad007762cc6548
 behind 41 44 329b21acc04911b4936545280a4e0ce0
 change-stream 132 165 d1ee7f0ccafaf6a3cdac750f95057bda
 change-stream-client 21 32 a4554fffa9963fa7dd96614907cf48ed
@@ -25,7 +25,7 @@ closures 33 41 461b25c48c6ca14746bcc71a50d74be3
 code-symbols-import 21 30 39cd496d3acc2e88223c1ebdd8bff306
 commit-behind 7 18 1c0f6a6dd2a6e8a5bc4918d5a6894431
 commit-consumes 25 28 532f3447c3e92facc178d611f123f25a
-commit-premises 89 93 a9bb10d4e850df6c05a11b5266b3772d
+commit-premises 91 95 bd4a2fe599e132c662b1042c442a41d0
 commit-text-mode 15 19 5951caa0b512015ff268e0634ab69d23
 commitments-verb 64 68 0dd824c6e0c34c035e3efe325aa8a7ad
 completion-shapes 6 10 271c3c596926806644424a77b8d18c4e
