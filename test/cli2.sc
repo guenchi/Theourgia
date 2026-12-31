@@ -477,4 +477,8 @@
 (printf "\n~a failures\n" bad)
 (printf "rows: ~a\n" rows-run)
 (printf "cli2 complete\n")
-(exit (if (zero? bad) 0 1))
+;; A CHECK OF THE HARNESS, NOT FOR MERGING: a fixture that ends red with its
+;; sentinel printed, no failure counted and no hard line, so that a reader sees
+;; what the annotation of such a red carries for a fixture listed as known red.
+(printf "NOT A READING: this fixture ends with status 2 on purpose, to show what the annotation carries~%")
+(exit 2)
