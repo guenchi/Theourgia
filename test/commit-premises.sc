@@ -650,24 +650,23 @@
 ;;                            caller's own actor, which the entry has judged
 (define append-route
   '(make-frame session-append! append-payload! one-intent! run-intents! run-items!
-    write-batch! write-plan-then! complete-plan! with-store-write/entered))
+    write-batch! write-plan-then! complete-plan!))
 (define append-places
   '((append-payload! "store.sc" write-batch!)
     (append-payload! "store.sc" write-plan-then!)
-    (complete-plan! "store.sc" with-store-write/entered)
+    (complete-plan! "store.sc" with-store-write)
     (make-frame "store.sc" append-payload!)
     (make-frame "store.sc" one-intent!)
     (one-intent! "store.sc" run-intents!)
     (one-intent! "store.sc" run-items!)
     (run-intents! "store.sc" complete-plan!)
-    (run-intents! "store.sc" with-store-write/entered)
+    (run-intents! "store.sc" with-store-write)
     (run-intents! "store.sc" write-plan-then!)
     (run-items! "store.sc" write-batch!)
     (session-append! "store.sc" append-payload!)
     (session-append! "store.sc" one-intent!)
-    (with-store-write/entered "store.sc" with-store-write)
-    (write-batch! "store.sc" with-store-write/entered)
-    (write-plan-then! "store.sc" with-store-write/entered)))
+    (write-batch! "store.sc" with-store-write)
+    (write-plan-then! "store.sc" with-store-write)))
 ;; every occurrence of a route name in FORM, called or handed on; a quoted one
 ;; is data (the name a raise reports), not a use
 (define (route-names form)

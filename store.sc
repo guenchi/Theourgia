@@ -4117,11 +4117,6 @@
       (else #f)))
 
   (define (with-store-write store proc . rest)
-    (or (write-entry-refusal (if (null? rest) "unknown" (car rest))
-                             (and (pair? rest) (pair? (cdr rest)) (cadr rest)))
-        (apply with-store-write/entered store proc rest)))
-
-  (define (with-store-write/entered store proc . rest)
     (let ((actor (if (null? rest) "unknown" (car rest)))
           (req (and (pair? rest) (pair? (cdr rest)) (cadr rest)))
           (preflight (and (> (length rest) 2) (list-ref rest 2)))
@@ -4140,6 +4135,7 @@
           (on-plan (and (> (length rest) 5) (list-ref rest 5)))
           (state (reduce-empty))
           (t-start (timing-call request-begin!)))
+      (or (write-entry-refusal actor req)
       (let* ((s (timed 'load-replay (provided-begin store (deliver-into state #f))))
              ;; THE VERDICT'S DISCOVERIES, answered from this session's load
              ;; while it stands (log.sc, session-discovery-provider)
@@ -4339,7 +4335,7 @@
                             (else (timed 'apply (begin (timing-call reset-sums!) (branch state s))))))))))))))
           (lambda ()
             (guard (e (#t #f)) (timed 'log-end (log-end! s)))
-            (when t-start (timing-call request-line! 'total (- (timing-call monotonic-us) t-start))))))))
+            (when t-start (timing-call request-line! 'total (- (timing-call monotonic-us) t-start)))))))))
 
   ;; THE ACTOR A REQUEST WRITES. Without it the record carries only a
   ;; name, `store-evidence` finds nothing when the request comes back,
