@@ -4324,6 +4324,14 @@ because `--after` already names the sibling a new block is placed behind, on
 must consume the retry cursor before any verb sees its arguments. A request id is 1 to 64 characters of `[A-Za-z0-9._-]`; any other id is `(error bad-request
 malformed-req-id)`.
 
+**The store's write entry checks two things more, for a program that calls it
+rather than the command line.** An item of a tracked batch has an identity of its
+own, which the store derives from the batch's id; no caller may write under one.
+So a request whose id is not a string of that form is `(error bad-request (reason
+request-id-not-a-string))`, and a caller's actor in the form the store gives the
+records of a request is `(error bad-request (reason actor-is-a-request))`. Both
+are answered before anything of the store is read, and nothing is written.
+
 ### What a request is answered with
 
 These are the answer **categories**; each carries further evidence, shown here
@@ -4337,22 +4345,22 @@ abbreviated as `...`. An RPC `batch` answer is wrapped once more, as
 | `(error req-mismatch ...)` | that id already names a **different** request. No record was appended. |
 | `(error cursor-unreachable (after (<writer> . <seq>)) (writing ...))` | the cursor names a position the record could not have been written at, so the store cannot reason about where the request would have landed. |
 | `(error resolved-executed ...)` | an operator has recorded a determination for this request, and it says the work was done. |
-| `(error unknown <why>)` | the store cannot tell whether the request ran. It never guesses. A tracked batch sent again while `planned` or `partial` is answered without a reason; see [`batch`](#batch). |
+| `(error unknown <why>)` | the store cannot tell whether the request ran. It never guesses. |
+| `(error partial (applied <k>) (next <k>) (present (<i> ...)))` | a tracked batch, sent again: its first `k` items are on disk and the rest is not in the store's history; see [`batch`](#batch). No record was appended. |
+| `(error planned (applied 0) (next 0) (present ()))` | the same with no item on disk: only the batch's receipt. |
 | `(error not-written reserved-not-written (sequence <n>))` | the append was reserved and nothing reached the log. Sending the request again runs it. |
 | `(error incomplete-request ...)` | some of the request's sub-operations are on disk and its plan record cannot be found to finish it from. |
 | `(error internal (reason "<message>") ...)` | a verb raised a condition no handler of its own answered; the dispatch answers it with the condition's message instead of failing. A verb that raises an `(error ...)` datum is answered with that datum. |
 
-`unknown` says why, and the reason is something an operator can act on. The one
-exception is a tracked batch sent again under its request while it is `planned` or
-`partial`: its answer carries no reason clause (see [`batch`](#batch)). The reasons
-fall into three families, and this is not the whole list — the store adds a reason
+`unknown` says why, and the reason is something an operator can act on. The reasons
+fall into four families, and this is not the whole list — the store adds a reason
 wherever it finds a new way to be unsure:
 
 - **history in doubt** — `(range-overlaps (<writer> <from> <to>))`: a stretch the
   request could have occupied cannot be read, so the store cannot say whether the
   request is in it.
 - **metadata unreadable** — `(uncertain-cache unreadable)`,
-  `(retirement-unreadable <writer>)`, `(chain-unreadable)`: something the answer
+  `(retirement-unreadable <writer>)`: something the answer
   depends on could not be read. `(uncertain-cache unreadable)` is answered for a
   writer's uncertain cache that reads and does not parse. When the cache, or
   the writer's own directory or files, cannot be read at all, nothing has been
@@ -4363,8 +4371,14 @@ wherever it finds a new way to be unsure:
 - **evidence that does not add up**, for a batch — `(receipt-absent)`,
   `(receipt-coverage <i>)`, `(receipt-unlinked <event>)`,
   `(item-index-missing <event>)`, `(plan-order <indices>)`,
-  `(evidence-names-missing <i>)`: records were found that no correct execution
-  produces, so the store will not guess which story it is looking at.
+  `(evidence-names-missing <i>)`, `(item-misplaced <event>)`: records were found
+  that no correct execution produces, so the store will not guess which story it is
+  looking at. `item-misplaced` names a record under an item's identity that does not
+  stand where the batch's receipt declared that item.
+- **a batch left open** — `(batch-open (present (<i> ...)) (next <k>) (at (<writer>
+  . <seq>)))`: item `k` is not on disk, and the position the batch's receipt
+  declared for it is past the history the store can validate, so nothing there says
+  whether the item was once written (see [`batch`](#batch)).
 
 A store that answered `ok` to any of these would be guessing, and the whole point
 of holding a request id is to not have to.
@@ -4557,21 +4571,40 @@ or `partial` batch by itself — that is for the client holding the request:
 | State | Meaning |
 |---|---|
 | not committed | the batch provably did not begin. It is safe to execute. |
-| planned | the receipt is there and no item is. |
-| partial | a prefix of the items is on disk and the rest provably did not run. |
+| planned | the receipt is there and no item is, and the position declared for the first item is held by another record. The batch is not in the store's history beyond its receipt, and the store will not add it. |
+| partial | a prefix of the items is on disk, and the position declared for the next item is held by another record. The rest of the batch is not in the store's history, and the store will not add it. |
 | committed | every item is on disk. |
 | unknown | one of the above cannot be established. |
 
 A tracked batch sent again under its request while it is `planned` or `partial` is
-answered `(error unknown)`, followed for `partial` by the list of the indices of the
-items found on disk, as in `(error unknown (0))` when only the first item ran.
-Nothing more is written in either case.
+answered with that word and three fields: how many items are applied, the first
+one that is not, and the indices on disk.
 
-`partial` is the strongest of these and the store will not claim it lightly: every
-missing item must be clear of every stretch of history in doubt, the writer chain
-must read to its end, and nothing anywhere — including records set aside as
-superseded — may mention an item said to be missing. Failing any of those the
-answer is `unknown` with the reason, never `partial`.
+    (error partial (applied 1) (next 1) (present (0)))
+    (error planned (applied 0) (next 0) (present ()))
+
+Nothing more is written in either case. Before it answers either word the store
+flushes the record that holds the next item's position and counts it in the machine
+registry, as it does for a replay.
+
+`partial` is the strongest of these and the store will not claim it lightly. Each
+item is written at the one position its receipt declares for it or not at all, so
+the claim rests on that position: it must be inside the history the store validates
+for that writer, where another record holds it. Every missing item must also be clear
+of every stretch of history in doubt, and nothing anywhere — including records set
+aside as superseded — may mention an item said to be missing. Failing any of those
+the answer is `unknown` with the reason, never `partial`.
+
+A batch stopped by a refused item is often in none of those states yet. Until some
+other record takes the next item's position, that position is one past the end of
+the log, and the answer is `(error unknown (batch-open (present (0)) (next 1) (at
+(<writer> . <seq>))))`. The same is answered when a segment holding that position is
+damaged or missing.
+
+The claim is about the store's history and not about what a process once did. Outside
+it lie a record that reached the log another way than the store's own write path, a
+second version of a writer's history for a position this store already holds, and
+whatever was removed without leaving a trace.
 
 ### What the machine registry records
 
@@ -4584,7 +4617,7 @@ reserve the room it might need before it knows how much of it it will use.
 The second can lag behind records that really are durable: a crash between a
 record's flush and the registry's update leaves it low. A replay of such a record
 raises it, which is why answering a replay is a write even though it appends
-nothing.
+nothing; so does answering `partial` or `planned`, up to the next item's position.
 
 ### Two limits worth knowing
 
