@@ -2129,3 +2129,4 @@
 
 (teardown!)
 (printf "rows: ~a\n~a failures\ndaemon-namespace complete\n" rows bad)
+(exit (if (zero? bad) 0 1))

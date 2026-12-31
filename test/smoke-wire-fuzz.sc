@@ -80,3 +80,7 @@
 ;; A run that did not reach here is not a pass. The runner requires
 ;; this line AND a zero failure count: they are two propositions.
 (printf "smoke-wire-fuzz complete\n")
+;; THE EXIT STATUS IS WHAT REPORTS A FAILURE HERE: the three counts above are
+;; printed after their names, so the runner's counter pattern does not see
+;; them, and none of the lines begins FAIL.
+(exit (if (zero? (+ rt-bad inj-bad write-bad)) 0 1))

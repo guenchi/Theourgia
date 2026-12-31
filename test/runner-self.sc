@@ -1921,6 +1921,148 @@
         (spit! (string-append selection-dir "/h-qq.ss") "(define x `(,(system \"true\")))\n")
         (list (unguarded-in selection-dir) (running-helpers-in selection-dir)))
       '(("p-unreadable.ss") ("h-qq.ss")))
+;; HOW A FIXTURE ENDS: one that printed a FAIL line must not exit 0. The runner
+;; judges by what a fixture prints, but a fixture run alone answers its caller
+;; with its status, and one whose counts the runner's patterns do not match
+;; has nothing else. READ WITH THE READER, over every .sc the runner runs: its
+;; last top-level form has one of TWO SHAPES. S1: an exit form whose argument
+;; is not a literal. S2: a call of start-scheduler or
+;; start-scheduler-with-teardown from which following the last element down,
+;; form by form, reaches an exit form of S1's kind. Any other program is in
+;; the list below with its reason, and THE LIST IS READ BOTH WAYS: a name that
+;; is no program the runner runs is red, and so is one that has a shape.
+;; WHAT IT DOES NOT SEE, and does not claim: an earlier exit; a guard that
+;; answers 0; whether the argument depends on the count. S2 reads the last
+;; element, not control flow. It is the shape of the ending that is read.
+;; THE HELPERS ARE THE RUNNER'S OWN: the names its loop skips, read from that
+;; line of run-fixtures.sh; a line that is not there once is red.
+;; THE PYTHON FIXTURES ARE OUTSIDE IT, since scheme's reader does not read
+;; them; the ones the runner runs are pinned by name, so a new one is red
+;; until it is added here with how it ends: datum-processes and
+;; working-processes by an assert that raises, q8-cli by SystemExit on its
+;; count.
+(define python-fixtures '("datum-processes.py" "q8-cli.py" "working-processes.py"))
+(define endings-listed
+  '(("prints readings for a person and judges none, so it has no failure to report"
+     "actor-check.sc" "actor-cost.sc" "crc-cost.sc" "dep-check.sc" "devino.sc" "ffiprobe.sc" "inode-detect.sc"
+     "link-barrier.sc" "reader-creates.sc" "smoke-crc32.sc" "smoke-shortwrite.sc" "smoke-wire-trace.sc"
+     "verify-guard.sc" "verify-l4.sc")
+    ("a probe: run with no argument it prints its usage and exits 2"
+     "barrier-probe.sc" "dirfault.sc" "dirflush.sc" "fault-file.sc" "fault-pipe.sc" "probe.sc" "row.sc"
+     "shared-lock.sc" "stagefault.sc")
+    ("another fixture's child: run with no argument it prints its usage and exits 0"
+     "evidence-index-child.sc" "working-process-child.sc")
+    ("keeps no count and fails by raising"
+     "crlf-consumers.sc")
+    ;; READ BY RUNNING: with one expectation made false (stage-gate: with one
+    ;; finding added) each of these prints it and exits 1
+    ("its exit on the count stands inside a conditional or a dynamic-wind, not last"
+     "crash.sc" "paper-scenario.sc" "stage-gate.sc")))
+(define (last-of x) (if (pair? (cdr x)) (last-of (cdr x)) (car x)))
+(define (exit-form? x) (and (pair? x) (eq? (car x) 'exit)))
+;; -> #t for an exit form whose argument is a name or a call
+(define (exit-on-value? x)
+  (and (exit-form? x) (pair? (cdr x))
+       (let ((v (cadr x))) (or (symbol? v) (and (pair? v) (not (eq? (car v) 'quote)))))))
+;; -> the first exit form met going from X to its last element, and on, or #f
+(define (exit-down x)
+  (cond ((not (and (pair? x) (list? x))) #f)
+        ((exit-form? x) x)
+        (else (exit-down (last-of x)))))
+;; -> S1, S2, #f (neither) or unreadable
+(define (ending-of file)
+  (let ((forms (forms-of file)))
+    (cond ((eq? forms 'unreadable) 'unreadable)
+          ((null? forms) #f)
+          (else
+           (let ((x (last-of forms)))
+             (cond ((exit-on-value? x) 'S1)
+                   ((and (pair? x) (memq (car x) '(start-scheduler start-scheduler-with-teardown))
+                         (exit-on-value? (exit-down x)))
+                    'S2)
+                   (else #f)))))))
+;; -> the names the runner's loop skips as helpers, without their extension
+(define (runner-helpers text)
+  (let* ((mark ") helpers=\"$helpers $n\"; continue;;")
+         (ls (filter (lambda (l) (contains? l mark)) (lines-of text))))
+    (if (= (length ls) 1)
+        (let loop ((cs (string->list (car ls))) (word '()) (out '()))
+          (define (done) (if (null? word) out (cons (list->string (reverse word)) out)))
+          (cond ((char=? (car cs) #\)) (reverse (done)))
+                ((char=? (car cs) #\|) (loop (cdr cs) '() (done)))
+                ((char=? (car cs) #\space) (loop (cdr cs) word out))
+                (else (loop (cdr cs) (cons (car cs) word) out))))
+        '())))
+;; -> the files of DIR with EXT that the runner runs: no helper, no library of
+;; the tree (it tests for one by the same line)
+(define (run-by-runner dir ext helpers)
+  (list-sort string<?
+    (filter (lambda (f)
+              (and (suffixed? f ext)
+                   (not (member (substring f 0 (- (string-length f) (string-length ext))) helpers))
+                   (not (exists (lambda (l) (starts-with? l "(library (theourgia")) (lines-of (slurp (string-append dir "/" f)))))))
+            (directory-list dir))))
+;; -> three lists: the programs of DIR with neither shape that LISTED does not
+;; name; the names of LISTED that are not among them; those that have a shape
+(define (endings-off dir programs listed)
+  (define (shaped? f) (memq (ending-of (string-append dir "/" f)) '(S1 S2)))
+  (list (filter (lambda (f) (not (or (member f listed) (shaped? f)))) programs)
+        (filter (lambda (f) (not (member f programs))) listed)
+        (filter (lambda (f) (and (member f programs) (shaped? f))) listed)))
+(define skipped-by-runner (runner-helpers (slurp "run-fixtures.sh")))
+(define ending-programs (run-by-runner "." ".sc" skipped-by-runner))
+(define ending-names (apply append (map cdr endings-listed)))
+(printf "RS-E reading: ~a programs read, ~a of them listed under ~a reasons; run by the runner and not read here: ~s; helpers it skips: ~s\n"
+        (length ending-programs) (length ending-names) (length endings-listed) (run-by-runner "." ".py" skipped-by-runner) skipped-by-runner)
+(want "RS-E every .sc the runner runs ends in an exit on a value, plainly or as the last thing its scheduler's body does, or is listed with its reason (neither and not listed; listed and not a program it runs; listed and ending so)"
+      (endings-off "." ending-programs ending-names)
+      '(() () ()))
+(want "RS-E the python fixtures the runner runs, which this reading does not cover, are the ones named here with how each ends"
+      (run-by-runner "." ".py" skipped-by-runner)
+      python-fixtures)
+;; ITS CONTROLS, small files it reads. A reading of the last LINE in place of
+;; the last form would get four of them wrong: the string, the when, the exit
+;; over several lines and the one with a comment after it.
+(want "RS-Ec no ending: a last printf, an exit in a comment, one in a string, a literal argument, no argument, an exit inside a last when, a scheduler body whose last element reaches none or reaches a literal, a file that does not read"
+      (map (lambda (c) (ending-of (control! (car c) (string-append "(import (chezscheme))\n(define bad 0)\n" (cdr c)))))
+           '(("e-printf.sc" . "(printf \"done\\n\")\n")
+             ("e-comment.sc" . "(printf \"done\\n\")\n;; then\n;(exit (if (zero? bad) 0 1))\n")
+             ("e-string.sc" . "(printf \"then\n(exit (if (zero? bad) 0 1))\")\n")
+             ("e-literal.sc" . "(exit 0)\n")
+             ("e-none.sc" . "(exit)\n")
+             ("e-when.sc" . "(when (> bad 0)\n  (printf \"bad\\n\")\n(exit bad))\n")
+             ("e-scheduler-none.sc" . "(start-scheduler (lambda () (when (> bad 0) (exit bad)) (printf \"done\\n\")))\n")
+             ("e-scheduler-literal.sc" . "(start-scheduler (lambda () (printf \"done\\n\") (exit 0)))\n")
+             ("e-unreadable.sc" . "(exit (if (zero? bad) 0 1)\n")))
+      '(#f #f #f #f #f #f #f #f unreadable))
+(want "RS-Ec an ending: an exit on a value, one over several lines, one with a comment after it, one last in a scheduler's body, one last in a body run with a teardown"
+      (map (lambda (c) (ending-of (control! (car c) (string-append "(import (chezscheme))\n(define bad 0)\n" (cdr c)))))
+           '(("e-plain.sc" . "(exit (if (zero? bad) 0 1))\n")
+             ("e-lines.sc" . "(exit\n  (if (zero? bad)\n      0\n      1))\n")
+             ("e-after.sc" . "(exit (if (zero? bad) 0 1))\n;; the end\n")
+             ("e-scheduler.sc" . "(start-scheduler (lambda () (let ((x 1)) (printf \"done\\n\") (exit (if (zero? bad) 0 1)))))\n")
+             ("e-teardown.sc" . "(start-scheduler-with-teardown (lambda () (exit bad)))\n")))
+      '(S1 S1 S1 S2 S2))
+(define endings-dir (string-append root "/rs-e-endings"))
+(want "RS-Ec the list is read both ways, over a directory: a program with no ending that is not listed, a listed name that is gone and a listed program that has an ending are each named; a listed one with none is not"
+      (begin
+        (sh "mkdir -p " endings-dir)
+        (spit! (string-append endings-dir "/new.sc") "(printf \"done\\n\")\n")
+        (spit! (string-append endings-dir "/known.sc") "(printf \"done\\n\")\n")
+        (spit! (string-append endings-dir "/needless.sc") "(exit (if (zero? bad) 0 1))\n")
+        (endings-off endings-dir (run-by-runner endings-dir ".sc" '()) '("known.sc" "gone.sc" "needless.sc")))
+      '(("new.sc") ("gone.sc") ("needless.sc")))
+(define selected-dir (string-append root "/rs-e-selection"))
+(want "RS-Ec what is read is what the runner runs, over a directory: of a counted .sc, a .py, a helper of each kind the runner skips by name, a library of the tree and a child .ss, the first is read and the second alone is named as not read"
+      (begin
+        (sh "mkdir -p " selected-dir)
+        (for-each (lambda (c) (spit! (string-append selected-dir "/" (car c)) (cdr c)))
+          '(("counted.sc" . "(exit (if (zero? bad) 0 1))\n") ("ended.py" . "raise SystemExit(1)\n")
+            ("import-walk.sc" . "(define x 1)\n") ("paths.py" . "x = 1\n")
+            ("tree.sc" . "#!r6rs\n(library (theourgia tree) (export) (import (chezscheme)))\n")
+            ("child.ss" . "(import (chezscheme))\n(printf \"done\\n\")\n")))
+        (list (run-by-runner selected-dir ".sc" skipped-by-runner) (run-by-runner selected-dir ".py" skipped-by-runner)))
+      '(("counted.sc") ("ended.py")))
 ;; A LIBRARY DIRECTORY HOLDING A SPACE: fixtures build "CHEZSCHEMELIBDIRS="
 ;; followed by it unquoted, and the space would end the assignment
 (let* ((c (inner! '())) (s (spaced-case "s6")) (out (string-append (car c) "/s6.out")))

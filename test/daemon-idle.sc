@@ -1872,3 +1872,4 @@
 
 (teardown!)
 (printf "rows: ~a\n~a failures\ndaemon-idle complete\n" rows bad)
+(exit (if (zero? bad) 0 1))

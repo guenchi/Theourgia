@@ -43,9 +43,9 @@ crash 15 19 40d608a3c79762b4f682368ee5eb85fe
 crc-cost - 5 bed3e7ed705500dfcec50fc2fde6716f
 create-errno 4 10 e56e1714c9997ee0ad05c5ac99dce162
 daemon-e1 74 79 fa84172a63ce2868b06a7dc4ef6f2d87
-daemon-idle 124 132 7c9a28114012ee8d4541f0ae64455f3f
+daemon-idle 124 132 2e40e0faca800e177bc8e822e37dee8c
 daemon-link-gate 38 41 cea34b20543f41532539d2f004f9967b
-daemon-namespace 118 122 29225309630145e97e0059b04045065a
+daemon-namespace 118 122 45e42b05063dbf4132e050c4c19dd55f
 daemon-session 27 37 22117a6ad5e6857c972df4e3dae2e838
 daemon-socket 13 19 f6663965995dbda9ad87f1c7c440a5cd
 datum-completion 3 7 5ef1f32b77ac02113d66eb65ae4a8fa6
@@ -194,7 +194,7 @@ revoke-restore 37 40 9794d650d4e6340e6badb30ea6deb0d0
 row-baseline 16 37 58c3954adf9a0dab796de76c6bfdf90f
 rpc1 39 55 aecf6a4420dd656b978ec793c8522e23
 rule-check 62 67 c051d95533780812af0219e8b1e9ddf3
-runner-self 108 153 b0ccb96510052959ec34fea1fb895675
+runner-self 114 160 3c98ac59cacdb3818dd9a958fe44ba9f
 sb2 17 27 891e28d4e2b6d55bbd6afe3f4841389b
 scheme-definers 19 25 1061b47acb41396373d33cfdb47a00c7
 scope-model 13 19 ca977bc9cd92a72c554d492d888e3588
@@ -207,7 +207,7 @@ smoke-crc32 - 9 7995b0255470cdef541c5e2aef31e412
 smoke-shortwrite - 4 53273b03bc5d96d7f6060ed70e0749b5
 smoke-shortwrite-nb 3 9 8658b9a765af64ca464de9e1b43a37bf
 smoke-wire - 24 963cd9586d53d83e3fddf68ec914d3e4
-smoke-wire-fuzz - 5 d2f81d74fdad6c838e079be6a1e05d51
+smoke-wire-fuzz - 5 9886a988656ba1868dd133a9e3fe2072
 smoke-wire-trace - 6 41b0a4d9dda05cea5ab8de0a6cb1771d
 snap1 22 32 189144b2b8e514204b9177d6a38195b3
 spawn-environment 7 12 e25f72d7d0a66fed9c2cee7e9def76db
