@@ -260,7 +260,9 @@
       (list '(2 2 0) 1 '(ok #f) (list (open-at '(0) 1 (cadr bp6) (+ 2 (p-of bp6))))))
 
 ;; the judgement between the run and the cut is the verdict alone: an answer
-;; would pass the barrier and count the items
+;; would pass the barrier and count the items. It is wanted only for its scan
+;; of the evidence index: its request has other arguments than the one sent, so
+;; it answers req-mismatch, which the row pins.
 (define bp6t (uncounted-run! "r-6t"))
 (define bp6t-judged
   (let ((r (open-and-reduce (car bp6t))))
@@ -271,9 +273,9 @@
 (cut-last-record! bp6t)
 (printf "BP-6t: the judgement before the cut ~s\n" bp6t-judged)
 (want "BP-6t TWIN: the same with item 1 seen by the evidence index before the cut, the mark still at the receipt: unknown, item 1's evidence missing"
-      (list (ground-of bp6t) (car bp6t-judged) bp6t-mark
+      (list (ground-of bp6t) (list (car bp6t-judged) (car (cadr bp6t-judged))) bp6t-mark
             (items (rpc-dispatch (car bp6t) (list 'batch (caddr bp6t) "--req" "r-6t" "--cursor" (cadddr bp6t)) "tester")))
-      (list '(2 2 0) 'unknown 0
+      (list '(2 2 0) '(unknown req-mismatch) 0
             (list (list 'error 'unknown (list 'index-evidence-missing (cons (cadr bp6t) (+ 2 (p-of bp6t))))))))
 
 (define bp7 (uncounted-run! "r-7"))

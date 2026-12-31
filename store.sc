@@ -4931,6 +4931,10 @@
   ;; either. The supporting record is the one the decision found, so the
   ;; answer carries it and the barrier follows it.
   ;;
+  ;; For `partial` and `planned` the record is the one that holds the first
+  ;; missing item's position. It is looked for here by a fresh discovery, so
+  ;; a claim whose position holds no record is refused here as well.
+  ;;
   ;; AND IT FAILS CLOSED. A segment that cannot be located is not a
   ;; barrier with nothing to do: the promise cannot be made, so the word
   ;; is not said. Answering `replay` after a silent no-op would be the

@@ -78,7 +78,7 @@
             "child=\n"
             "trap 'test -n \"$child\" && kill -9 $child 2>/dev/null' EXIT\n"
             "THEOURGIA_HOME=" (crash-at-quote home) " THEOURGIA_INJECT=on "
-            "THEOURGIA_BARRIER=" barrier-name ":" (crash-at-quote fifo) " THEOURGIA_TRACE=1 "
+            "THEOURGIA_BARRIER=" (crash-at-quote barrier-name) ":" (crash-at-quote fifo) " THEOURGIA_TRACE=1 "
             "scheme --script " (crash-at-quote cli)
             (apply string-append (map (lambda (a) (string-append " " (crash-at-quote a))) args))
             (if stdin-file (string-append " < " (crash-at-quote stdin-file)) "")
