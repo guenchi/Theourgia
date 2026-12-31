@@ -901,9 +901,9 @@
               (string-append home "/.theourgia")
               (raise '(error no-home (needs "HOME" "THEOURGIA_HOME")))))))
 
-  ;; THE NOTICE IS ABOUT THE ENVIRONMENT THE PROCESS WAS STARTED WITH: it is made
-  ;; once, when this body runs, while machine-home reads the variable at each
-  ;; call. A process that sets the variable for itself may or may not print it.
+  ;; THE NOTICE SAYS WHAT THE VARIABLE HELD WHEN THIS BODY FIRST RAN, which is
+  ;; when the library is first needed. machine-home reads the variable at each
+  ;; call, and a later change is not announced again.
   (define machine-home-announced
     (let ((v (getenv "THEOURGIA_HOME")))
       (when (and (string? v) (> (string-length v) 0))
