@@ -70,6 +70,7 @@
                 store-register!
                 uncertain-load uncertain-cache-failure run-barrier! retired-successor retired-of
                 uncertain-load/provided uncertain-cache-failure/provided session-discovery-provider
+                provided-discovery
                 session-commit! session-pending-count-set! note-written-for!
                 session-dry-clone session-dry?
                 session-write-started? session-written-events
@@ -3575,6 +3576,18 @@
       (degeneracy-check index-fork (when provider (index-fork-witness! delivered evidence)))
       evidence))
 
+  ;; -> a procedure of a writer: the last sequence of its validated history,
+  ;; or #f for a writer that cannot be read. The discovery is the one the
+  ;; intervals are derived from (log.sc, provided-discovery): the provider's
+  ;; while it answers, else a fresh one. THE ORIGIN IS ASKED FIRST because
+  ;; discovery-end-seq raises on an unreadable discovery. No delivered cut is
+  ;; consulted: what a writer's log holds validated does not depend on what
+  ;; the reduction has applied of it.
+  (define (validated-end/provided provider store)
+    (lambda (w)
+      (let ((p (provided-discovery provider store w 'held-exclusive)))
+        (and (not (eq? (discovery-origin p) 'unreadable)) (discovery-end-seq p)))))
+
   ;; THE VERDICT WITH ITS DISCOVERIES FROM A PROVIDER (F437 D6-7): the write
   ;; session's own, handed by with-store-write; #f discovers as before. The
   ;; provider serves the intervals and the blocking refusal; the evidence
@@ -3604,15 +3617,13 @@
         ;; items live under identities of their own, so the evidence has
         ;; to be gathered for both and the rules that decide it are the
         ;; receipt's, not a plan's.
-        ;; No writer's validated history is told to the judgement here, so
-        ;; a batch short of its last item answers unknown (batch-open ...).
         ((and plan-size (not (and (> (length marks) 1) (eq? (cadr marks) 'plan))))
          (batch-verdict
            (batch-state plan-size
                         (fork-witnessed provider delivered
                           (batch-evidence store identity req plan-size delivered
                                           (if (pair? marks) (car marks) '())))
-                        fingerprint after (car loaded) (lambda (w) #f) (car successors))))
+                        fingerprint after (car loaded) (validated-end/provided provider store) (car successors))))
         (else
          (request-decision identity fingerprint (write-request-who req) after
                            (fork-witnessed provider delivered
@@ -4850,7 +4861,9 @@
   ;; `replay` IS THE ONE THAT PROMISES SOMETHING. It tells the client the
   ;; work is done and durable, so it passes the barrier before the word
   ;; is said -- the same table a publish goes through, because it is the
-  ;; same promise. Nothing else here claims anything survives a crash:
+  ;; same promise. `partial` and `planned` promise too: they acknowledge the
+  ;; items present and say the next one's position is taken, so they pass
+  ;; the same barrier. Nothing else here claims anything survives a crash:
   ;; the refusals describe a store that will not act, and flushing on the
   ;; way out of them would put the whole recovery closure on the path of
   ;; every request the store declines.
@@ -4868,15 +4881,20 @@
       ((unknown) (cons 'error (cons 'unknown (cdr verdict))))
       ((req-mismatch) (cons 'error (cons 'req-mismatch (cdr verdict))))
       ((resolved-executed) (cons 'error (cons 'resolved-executed (cdr verdict))))
-      ;; PARTIAL AND PLANNED ARE NOT ANSWERED: each says the rest of the batch
-      ;; provably did not run, and the judgement cannot know it yet. A writer
-      ;; chain cut in a sealed segment, or missing a segment, past the receipt
-      ;; reaches the load as an `incomplete` cut and not as an uncertain
-      ;; interval, and request.sc's chain-readable? is the constant #t here,
-      ;; so nothing stood between the cut and the claim (test/batch-partial.sc
-      ;; BP-4, BP-5). Until the judgement reads the cut, both answer unknown
-      ;; with what the store saw: the indices on disk, for partial.
-      ((partial planned) (cons 'error (cons 'unknown (cdr verdict))))
+      ;; A BATCH SHORT OF ITS LAST ITEM, whose next item's position another
+      ;; record holds (request.sc, batch-progress). The verdict carries that
+      ;; position last, and THE BARRIER IS FOR IT: flushing its segment and
+      ;; counting it in the registry counts the present items below it on that
+      ;; writer, which this answer acknowledges as a replay acknowledges its
+      ;; record. The present indices are a prefix, so how many there are is
+      ;; also the first missing one.
+      ((partial)
+       (barrier-for store (caddr verdict))
+       (let ((k (length (cadr verdict))))
+         (list 'error 'partial (list 'applied k) (list 'next k) (list 'present (cadr verdict)))))
+      ((planned)
+       (barrier-for store (cadr verdict))
+       (list 'error 'planned '(applied 0) '(next 0) '(present ())))
       (else (cons 'error (cons 'unknown (cdr verdict))))))
 
   ;; THE BARRIER GOES WHERE THE RECORD IS, not where the writer happens

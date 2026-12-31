@@ -12,22 +12,41 @@
 ;; A TRACKED BATCH STOPPED PART WAY, SENT AGAIN (README, Requests and replay:
 ;; the batch states). A batch is not atomic: an item the store refuses stops
 ;; the rest with the earlier items on disk. Sent again under the same request,
-;; the store answers unknown, `(batch-open ...)`, with what it saw: the indices
-;; on disk, the first missing item and the position its receipt declared for it.
+;; the store claims `partial` (a prefix on disk) or `planned` (the receipt
+;; alone) only where the position the receipt declared for the first missing
+;; item is inside the writer's validated history, so that another record holds
+;; it. Where the position is past that history, the answer is unknown,
+;; `(batch-open ...)`, with the indices on disk, the first missing item and its
+;; position.
 ;;
-;;   BP-1  three items, the second refused; sent again: batch-open at item 1's
-;;         position, and nothing more written
+;;   BP-1  three items, the second refused; sent again: batch-open (a); after
+;;         one more record, sent again: partial (b)
 ;;   BP-2  CONTROL: three items that all ran; sent again: a replay
-;;   BP-3  three items, the first refused; sent again: batch-open at item 0's
-;;         position
+;;   BP-3  three items, the first refused; sent again: batch-open (a); after
+;;         one more record, sent again: planned (b)
 ;;   BP-4  the chain: the receipt and item 0 in segment 2, a later record alone
-;;         in segment 3 (sealed, the middle), segment 4 current; segment 3 torn:
-;;         sent again, unknown, the load's incomplete cut said
+;;         in segment 3 (sealed, the middle), segment 4 current: partial;
+;;         segment 3 torn: batch-open, the load's incomplete cut said
 ;;   BP-5  the same with segment 3's file removed
-(import (chezscheme) (theourgia rpc) (only (theourgia log) log-clock) (only (theourgia reduce) block-id))
+;;   BP-6  every item ran and the registry never counted them (a child killed
+;;         between its commit's flush and the registry's update), then the log
+;;         cut back cleanly below item 1: batch-open; BP-6t the same with item 1
+;;         seen by the evidence index before the cut
+;;   BP-7  the same run, item 1's frame damaged and the store adopted
+;;   BP-8  the position held by a record that is validated and not applied
+;;   BP-9  a record under item 1's identity away from its declared position
+;;   BP-10 the barrier before the claim: the record in the position is counted
+(import (chezscheme) (theourgia rpc)
+        (only (theourgia log) log-clock registry-path discover-prefix discovery-end-seq segment-file-name
+              log-begin log-end! session-view session-append! session-commit! make-frame
+              view-writer view-expect-seq view-revision view-epoch adopt-needed?)
+        (only (theourgia reduce) block-id reduce-applied-cut)
+        (only (theourgia store) open-and-reduce store-adopt! make-write-request request-verdict)
+        (only (theourgia evidence-index) indexed-records))
 ;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
 ;; checked before any shell command is built from them.
 (include "expected.ss")
+(include "crash-at.ss")
 
 (define bad 0)
 (define rows-run 0)
@@ -90,14 +109,20 @@
 ;; a batch answer's items, or the answer itself when it is not one
 (define (items a) (if (and (pair? a) (eq? (car a) 'batch) (pair? (cdr a))) (cadr a) (list 'not-a-batch a)))
 
-(want "BP-1 a tracked batch stopped by its second item's refusal, sent again under its request, answers unknown with the indices on disk, the first missing item and its position, one past the end, and nothing more is written"
+(define (partial-at k) (list 'error 'partial (list 'applied k) (list 'next k) (list 'present (iota k))))
+(want "BP-1 a tracked batch stopped by its second item's refusal, sent again under its request: unknown with the indices on disk, the first missing item and its position, one past the end; after one more record holds that position, partial; neither sending writes anything"
       (let* ((s (store-with-a-block!)) (d (car s)) (a (cadr s)) (cursor (caddr s))
              (intents (format "((set ~s title \"x\") (set \"no-such.1\" title \"y\") (set ~s note \"z\"))" a a))
              (first (run d intents "batch" "--req" "r-p" "--cursor" cursor))
              (end1 (end-of d))
-             (again (run d intents "batch" "--req" "r-p" "--cursor" cursor)))
-        (list (map car (items first)) (equal? (items again) (list (open-at '(0) 1 (writer-of d) (+ end1 1)))) (= end1 (end-of d))))
-      '((ok error) #t #t))
+             (again (run d intents "batch" "--req" "r-p" "--cursor" cursor))
+             (end2 (end-of d))
+             (more (run d "" "insert" "--under" "root" "--title" "B"))
+             (end3 (end-of d))
+             (third (run d intents "batch" "--req" "r-p" "--cursor" cursor)))
+        (list (map car (items first)) (equal? (items again) (list (open-at '(0) 1 (writer-of d) (+ end1 1))))
+              (= end1 end2) (car more) (= end3 (+ end1 1)) (items third) (= end3 (end-of d))))
+      (list '(ok error) #t #t 'ok #t (list (partial-at 1)) #t))
 
 (want "BP-2 CONTROL: a tracked batch of three that all ran, sent again under its request, answers a replay"
       (let* ((s (store-with-a-block!)) (d (car s)) (a (cadr s)) (cursor (caddr s))
@@ -108,14 +133,19 @@
               (let ((i (items again))) (and (pair? i) (pair? (car i)) (assq 'replay (cdr (car i)))))))
       '((ok ok ok) (replay #t)))
 
-(want "BP-3 a tracked batch whose first item is refused, sent again under its request, answers unknown with item 0's position, one past the end, and nothing more is written"
+(want "BP-3 a tracked batch whose first item is refused, sent again under its request: unknown with item 0's position, one past the end; after one more record holds that position, planned; neither sending writes anything"
       (let* ((s (store-with-a-block!)) (d (car s)) (a (cadr s)) (cursor (caddr s))
              (intents (format "((set \"no-such.1\" title \"y\") (set ~s title \"x\") (set ~s note \"z\"))" a a))
              (first (run d intents "batch" "--req" "r-n" "--cursor" cursor))
              (end1 (end-of d))
-             (again (run d intents "batch" "--req" "r-n" "--cursor" cursor)))
-        (list (map car (items first)) (equal? (items again) (list (open-at '() 0 (writer-of d) (+ end1 1)))) (= end1 (end-of d))))
-      '((error) #t #t))
+             (again (run d intents "batch" "--req" "r-n" "--cursor" cursor))
+             (end2 (end-of d))
+             (more (run d "" "insert" "--under" "root" "--title" "B"))
+             (end3 (end-of d))
+             (third (run d intents "batch" "--req" "r-n" "--cursor" cursor)))
+        (list (map car (items first)) (equal? (items again) (list (open-at '() 0 (writer-of d) (+ end1 1))))
+              (= end1 end2) (car more) (= end3 (+ end1 1)) (items third) (= end3 (end-of d))))
+      (list '(error) #t #t 'ok #t '((error planned (applied 0) (next 0) (present ()))) #t))
 
 ;; ---- the chain cut past the receipt, in process ----------------------------
 ;; the fixture's own machine home, as the command-line rows above use it
@@ -159,21 +189,143 @@
     (lambda (p) (put-bytevector p b 0 (- (bytevector-length b) 3)))))
 (define torn-after (again torn))
 (printf "BP-4: before the tear ~s\n  after ~s\n" torn-before torn-after)
-(want "BP-4 a writer chain whose sealed middle segment past the receipt is torn: four segments, the tear there, the load says the cut, and the batch sent again answers unknown"
-      (list (length (segments (car torn) (cadr torn))) (- torn-size (bytevector-length (bytes-of torn-path)))
+(want "BP-4 a writer chain whose sealed middle segment holds the first missing item's position: partial; that segment torn: four segments, the tear there, the load says the cut, and the batch sent again answers unknown"
+      (list (items torn-before) (length (segments (car torn) (cadr torn))) (- torn-size (bytevector-length (bytes-of torn-path)))
             (cut-kind torn-after) (and (pair? torn-after) (eq? (car torn-after) 'batch) (cadr torn-after)))
-      (list 4 3 'torn-in-sealed (list (open-at '(0) 1 (cadr torn) 5))))
+      (list (list (partial-at 1)) 4 3 'torn-in-sealed (list (open-at '(0) 1 (cadr torn) 5))))
 
 (define gone (chain! "gone"))
 (define gone-path (string-append (car gone) "/writers/" (cadr gone) "/" (list-ref (segments (car gone) (cadr gone)) 2)))
+(define gone-before (again gone))
 (define gone-count (length (segments (car gone) (cadr gone))))
 (delete-file gone-path)
 (define gone-after (again gone))
 (printf "BP-5: after ~s\n" gone-after)
-(want "BP-5 a writer chain whose middle segment past the receipt is removed: four segments before, three after, the load says the cut, and the batch sent again answers unknown"
-      (list gone-count (length (segments (car gone) (cadr gone))) (cut-kind gone-after)
+(want "BP-5 a writer chain whose middle segment past the receipt is removed: partial before; four segments before, three after, the load says the cut, and the batch sent again answers unknown"
+      (list (items gone-before) gone-count (length (segments (car gone) (cadr gone))) (cut-kind gone-after)
             (and (pair? gone-after) (eq? (car gone-after) 'batch) (cadr gone-after)))
-      (list 4 3 'seq (list (open-at '(0) 1 (cadr gone) 5))))
+      (list (list (partial-at 1)) 4 3 'seq (list (open-at '(0) 1 (cadr gone) 5))))
+
+;; ---- every item ran, and the registry never counted them ------------------
+;; A child of the command line sends a batch of two that both run, and is
+;; killed at its second pass of the read the registry's update begins with: the
+;; first pass is the receipt's commit, the second the items'. The items are
+;; flushed and the registry's written mark stays at the receipt.
+(define (written-mark w)
+  (let ((e (find (lambda (e) (and (list? e) (= 6 (length e)) (equal? (caddr e) w)))
+                 (call-with-input-file (registry-path) read))))
+    (and e (list-ref e 5))))
+(define (log-end d w) (discovery-end-seq (discover-prefix d w 'held-exclusive)))
+(define (segment-1 d w) (string-append d "/writers/" w "/" (segment-file-name 1)))
+(define (write-bytes! p b)
+  (call-with-port (open-file-output-port p (file-options no-fail)) (lambda (o) (put-bytevector o b))))
+;; the offset of B's last line
+(define (last-line-start b)
+  (let loop ((i (- (bytevector-length b) 2)))
+    (cond ((< i 0) 0) ((= 10 (bytevector-u8-ref b i)) (+ i 1)) (else (loop (- i 1))))))
+(define (prefix-of b n) (let ((out (make-bytevector n))) (bytevector-copy! b 0 out 0 n) out))
+;; -> (store writer intents cursor-text p ground): P the receipt's sequence;
+;; GROUND what the rows below stand on: the child's passes of the barrier, the
+;; log's end past P, the written mark past P
+(define (uncounted-run! req)
+  (let* ((s (store-with-a-block!)) (d (car s)) (a (cadr s)) (cursor (caddr s)) (w (writer-of d))
+         (p (+ 1 (end-of d)))
+         (intents (format "((set ~s title \"x\") (set ~s note \"y\"))" a a))
+         (in (string-append root "/" req ".in")))
+    (call-with-output-file in (lambda (o) (display intents o)) 'replace)
+    (let ((passes (car (crash-at 2 root home cli
+                                 (list "batch" "--req" req "--cursor" cursor "--actor" "tester" "--store" d "--wire")
+                                 in "written-identity-read"))))
+      (list d w intents cursor p (list passes (- (log-end d w) p) (- (written-mark w) p))))))
+(define (send-again u req)
+  (items (run (car u) (caddr u) "batch" "--req" req "--cursor" (cadddr u) "--actor" "tester")))
+(define (p-of u) (list-ref u 4))
+(define (ground-of u) (list-ref u 5))
+(define (cut-last-record! u)
+  (let* ((path (segment-1 (car u) (cadr u))) (b (bytes-of path)))
+    (write-bytes! path (prefix-of b (last-line-start b)))))
+;; what `check` says of damage, and whether an adopt is asked for
+(define (health d) (list (cadr (assq 'verdict (cdr (run d "" "check")))) (adopt-needed? d)))
+
+(define bp6 (uncounted-run! "r-6"))
+(cut-last-record! bp6)
+(want "BP-6 both items ran and were flushed, the registry's mark at the receipt; the log cut back cleanly to the end of item 0: no damage, no adopt needed, and the batch sent again answers unknown with item 1's position"
+      (let* ((health (health (car bp6))) (again (send-again bp6 "r-6")))
+        (list (ground-of bp6) (- (log-end (car bp6) (cadr bp6)) (p-of bp6)) health again))
+      (list '(2 2 0) 1 '(ok #f) (list (open-at '(0) 1 (cadr bp6) (+ 2 (p-of bp6))))))
+
+;; the judgement between the run and the cut is the verdict alone: an answer
+;; would pass the barrier and count the items
+(define bp6t (uncounted-run! "r-6t"))
+(define bp6t-judged
+  (let ((r (open-and-reduce (car bp6t))))
+    (request-verdict (car bp6t)
+                     (make-write-request "tester" 'batch '() "r-6t" (cons (cadr bp6t) (- (p-of bp6t) 1)))
+                     (reduce-applied-cut r) 2)))
+(define bp6t-mark (- (written-mark (cadr bp6t)) (p-of bp6t)))
+(cut-last-record! bp6t)
+(printf "BP-6t: the judgement before the cut ~s\n" bp6t-judged)
+(want "BP-6t TWIN: the same with item 1 seen by the evidence index before the cut, the mark still at the receipt: unknown, item 1's evidence missing"
+      (list (ground-of bp6t) (car bp6t-judged) bp6t-mark
+            (items (rpc-dispatch (car bp6t) (list 'batch (caddr bp6t) "--req" "r-6t" "--cursor" (cadddr bp6t)) "tester")))
+      (list '(2 2 0) 'unknown 0
+            (list (list 'error 'unknown (list 'index-evidence-missing (cons (cadr bp6t) (+ 2 (p-of bp6t))))))))
+
+(define bp7 (uncounted-run! "r-7"))
+(let* ((path (segment-1 (car bp7) (cadr bp7))) (b (bytes-of path)) (at (+ 2 (last-line-start b))))
+  (bytevector-u8-set! b at (if (= (bytevector-u8-ref b at) 48) 49 48))
+  (write-bytes! path b))
+(define bp7-adopted (store-adopt! (car bp7)))
+(want "BP-7 the same run, item 1's frame damaged: adopted for damage, and the batch sent again with the old cursor answers unknown with item 1's position on the old writer"
+      (list (ground-of bp7) (car bp7-adopted) (cadr (assq 'reason (cdr bp7-adopted)))
+            (- (log-end (car bp7) (cadr bp7)) (p-of bp7)) (send-again bp7 "r-7"))
+      (list '(2 2 0) 'adopted 'damage 1 (list (open-at '(0) 1 (cadr bp7) (+ 2 (p-of bp7))))))
+
+;; ---- records built here and appended through the log layer ------------------
+;; -> (store writer intents cursor-text p): a batch of three stopped by its
+;; second item, the receipt at P and item 0 at P+1
+(define (stopped! req)
+  (let* ((s (store-with-a-block!)) (d (car s)) (a (cadr s)) (cursor (caddr s)) (w (writer-of d))
+         (p (+ 1 (end-of d)))
+         (intents (format "((set ~s title \"x\") (set \"no-such.1\" title \"y\") (set ~s note \"z\"))" a a)))
+    (run d intents "batch" "--req" req "--cursor" cursor "--actor" "tester")
+    (list d w intents cursor p)))
+;; one record at the log's end, through a session of the log's own; COMMIT? #f
+;; leaves it flushed by nothing and counted by nothing
+(define (log-put! d actor deps payload commit?)
+  (let* ((s (log-begin d (lambda args 'applied))) (v (session-view s)))
+    (session-append! s (make-frame (view-revision v) (view-epoch v) (view-writer v) (view-expect-seq v) actor deps payload))
+    (when commit? (session-commit! s))
+    (log-end! s)))
+(define (applied-of d w) (let ((e (assoc w (reduce-applied-cut (open-and-reduce d))))) (if e (cdr e) 0)))
+(define (put-of title) (list 'put (list (cons 'kind 'section) (cons 'title title))))
+
+(define bp8 (stopped! "r-8"))
+(log-put! (car bp8) "fixture" '(("nosuch00" . 1)) (put-of "waits") #t)
+(want "BP-8 item 1's position held by a record validated and not applied (it depends on a writer this store does not hold): partial, for the fact is the log's"
+      (list (- (log-end (car bp8) (cadr bp8)) (p-of bp8)) (- (applied-of (car bp8) (cadr bp8)) (p-of bp8))
+            (send-again bp8 "r-8"))
+      (list 2 1 (list (partial-at 1))))
+
+;; item 0's own record, read back: its actor with item 1's identity and cursor
+;; is the actor item 1 would carry
+(define bp9 (stopped! "r-9"))
+(run (car bp9) "" "insert" "--under" "root" "--title" "B")
+(let* ((w (cadr bp9)) (item0 (car (indexed-records (car bp9) (cons w '(batch "r-9" 0))))) (actor (cadr item0)))
+  (log-put! (car bp9)
+            (list (car actor) (cons w '(batch "r-9" 1)) 'single (list-ref actor 3) #f (cons w (+ 1 (p-of bp9))))
+            '() (cadddr item0) #t))
+(want "BP-9 a record under item 1's identity at p+3, where the receipt declared p+2: applied, and the batch sent again answers unknown, naming the record"
+      (list (- (log-end (car bp9) (cadr bp9)) (p-of bp9)) (- (applied-of (car bp9) (cadr bp9)) (p-of bp9)) (send-again bp9 "r-9"))
+      (list 3 3 (list (list 'error 'unknown (list 'item-misplaced (cons (cadr bp9) (+ 3 (p-of bp9))))))))
+
+(define bp10 (stopped! "r-10"))
+(log-put! (car bp10) "fixture" '() (put-of "uncounted") #f)
+(define bp10-before (- (written-mark (cadr bp10)) (p-of bp10)))
+(define bp10-again (send-again bp10 "r-10"))
+(want "BP-10 item 1's position held by a record the registry has not counted: partial, and the record is counted before the word is said"
+      (list (- (log-end (car bp10) (cadr bp10)) (p-of bp10)) bp10-before bp10-again (- (written-mark (cadr bp10)) (p-of bp10)))
+      (list 2 1 (list (partial-at 1)) 2))
 
 (system (string-append "rm -rf '" root "'"))
 (printf "\n~a failures\nrows: ~a\nbatch-partial complete\n" bad rows-run)

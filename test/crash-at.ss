@@ -12,7 +12,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 
-;; A REAL CRASH AT THE N-TH APPEND.
+;; A REAL CRASH AT THE N-TH APPEND, or at the n-th pass of another barrier.
 ;;
 ;; (crash-at n root home cli args) runs the product's own entry, CLI (the
 ;; path of core.sc), as a child with ARGS (a list of strings) and
@@ -30,9 +30,12 @@
 ;;
 ;; It adds no barrier and calls nothing but the product's entry. Each call
 ;; uses its own files under ROOT, named by a counter.
-;; An optional last argument names a file the child reads as its standard
-;; input (a batch's intents arrive there on the command line); without it
-;; the child inherits the caller's.
+;; Two optional last arguments. The first names a file the child reads as its
+;; standard input (a batch's intents arrive there on the command line);
+;; without it, or with #f, the child inherits the caller's. The second is the
+;; barrier's name, a string, in place of `before-append`: the child waits at
+;; each pass of that barrier instead, and N counts those. One barrier is armed
+;; at a time, so every barrier line of the trace is a pass of the one named.
 ;;
 ;; NOTE: EVERY WAIT IS BOUNDED. A fifo write with no reader blocks for
 ;; ever; the whole dance runs under one alarm, the shell kills its child
@@ -49,9 +52,11 @@
             (else (loop (cdr cs) (cons (car cs) out)))))
     "'"))
 
-(define (crash-at n root home cli args . stdin-file)
+(define (crash-at n root home cli args . options)
   (set! crash-at-count (+ crash-at-count 1))
-  (let* ((tag (string-append "crash" (number->string crash-at-count)))
+  (let* ((stdin-file (and (pair? options) (car options)))
+         (barrier-name (if (and (pair? options) (pair? (cdr options))) (cadr options) "before-append"))
+         (tag (string-append "crash" (number->string crash-at-count)))
          (fifo (string-append root "/" tag ".gate"))
          (trace (string-append root "/" tag ".trace"))
          (report (string-append root "/" tag ".report"))
@@ -73,10 +78,10 @@
             "child=\n"
             "trap 'test -n \"$child\" && kill -9 $child 2>/dev/null' EXIT\n"
             "THEOURGIA_HOME=" (crash-at-quote home) " THEOURGIA_INJECT=on "
-            "THEOURGIA_BARRIER=before-append:" (crash-at-quote fifo) " THEOURGIA_TRACE=1 "
+            "THEOURGIA_BARRIER=" barrier-name ":" (crash-at-quote fifo) " THEOURGIA_TRACE=1 "
             "scheme --script " (crash-at-quote cli)
             (apply string-append (map (lambda (a) (string-append " " (crash-at-quote a))) args))
-            (if (pair? stdin-file) (string-append " < " (crash-at-quote (car stdin-file))) "")
+            (if stdin-file (string-append " < " (crash-at-quote stdin-file)) "")
             " > /dev/null 2> " (crash-at-quote trace) " &\n"
             "child=$!\n"
             (let release ((k 1) (out ""))

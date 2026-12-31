@@ -8,7 +8,7 @@ ascii-only 16 22 1956b5d6591aa3f1f33f056a2fcd0eae
 ast-spans 72 79 dd7a665d8a250902de6ca7fa4da05dc5
 attest-model 65 68 32f616f1b8a9ec58ec90bd74595c137b
 baseline-rules 34 37 7eb4a680097a8607f9d1f4da7cedeef5
-batch-partial 5 13 812eb356bb454aa383a97006f3f48eba
+batch-partial 11 20 35ce63a2e01f43356fbed28fc6b0a436
 behind 41 44 329b21acc04911b4936545280a4e0ce0
 change-stream 132 165 d1ee7f0ccafaf6a3cdac750f95057bda
 change-stream-client 21 32 a4554fffa9963fa7dd96614907cf48ed
