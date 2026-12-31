@@ -1396,11 +1396,16 @@
         '((#t #t #t 143) #t ())))
 ;; AFTER THE LAST COUNT: the runner calls row-baseline-check.sh when the loop is
 ;; over, so one that waits holds the run where every fixture has been counted
-;; and none is open. The signal needs no window to hit.
+;; and none is open. The signal needs no window to hit. NOT UNDER A LIMIT: the
+;; runner skips that step when THEOURGIA_FIXTURE_LIMIT is set, and this file may
+;; itself run under one, as it does on the CI; so the variable is cleared for
+;; this inner run and the outer value restored, as RS-L does.
 (let ((c (inner! '("ok.py" "green.sc"))))
   (spit! (string-append (car c) "/row-baseline-check.sh")
          "echo 1 > started\ni=0\nwhile [ ! -e go ] && [ \"$i\" -lt 900 ]; do sleep 0.1; i=$((i + 1)); done\nexit 0\n")
+  (putenv "THEOURGIA_FIXTURE_LIMIT" "")
   (let ((got (signalled! c #f #t)))
+    (putenv "THEOURGIA_FIXTURE_LIMIT" outer-limit)
     (want "RS-W signal: one that comes after the last fixture was counted names no witness: 143, no launch was running, and nothing is said of one"
           (with-account c
                         (list got (and (line-with c "ABORTED AT (no launch running; the last to run was ok): signal 15") #t) (witness-said c))
