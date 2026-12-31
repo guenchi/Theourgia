@@ -655,6 +655,7 @@
   '((append-payload! "store.sc" write-batch!)
     (append-payload! "store.sc" write-plan-then!)
     (complete-plan! "store.sc" with-store-write)
+    (make-frame "log.sc" <export>)
     (make-frame "store.sc" append-payload!)
     (make-frame "store.sc" one-intent!)
     (one-intent! "store.sc" run-intents!)
@@ -663,6 +664,7 @@
     (run-intents! "store.sc" with-store-write)
     (run-intents! "store.sc" write-plan-then!)
     (run-items! "store.sc" write-batch!)
+    (session-append! "log.sc" <export>)
     (session-append! "store.sc" append-payload!)
     (session-append! "store.sc" one-intent!)
     (write-batch! "store.sc" with-store-write)
@@ -672,14 +674,22 @@
 ;; any other quoted name counts, for eval takes one.
 (define (route-names form own)
   (cond ((and (pair? form) (eq? (car form) 'quote) (pair? (cdr form)) (eq? (cadr form) own)) '())
-        ((and (pair? form) (memq (car form) '(import export))) (alias-names form))
+        ((and (pair? form) (eq? (car form) 'import)) (alias-names form))
         ((pair? form) (append (route-names (car form) own) (route-names (cdr form) own)))
         ((memq form append-route) (list form))
         (else '())))
-;; A STEP UNDER ANOTHER NAME IS SEEN WHERE IT IS GIVEN THAT NAME, in an import
-;; or an export, for the body then holds the other name only: the route names a
-;; `rename` gives a new one, those a `prefix` covers, and <all> for a prefix
-;; over the whole of the log's or the store's library. A plain import is no use.
+;; A STEP UNDER ANOTHER NAME IS SEEN WHERE IT IS GIVEN THAT NAME, in an import,
+;; for the body then holds the other name only: the route names a `rename`
+;; gives a new one, those a `prefix` covers, and <all> for a prefix over the
+;; whole of the log's or the store's library. A plain import is no use. AN
+;; EXPORT OF A STEP, plain or renamed, is a place of its own: it is where
+;; another library can take the step from.
+;; WHAT THIS DOES NOT SEE. It is a tripwire for the next change of the write
+;; path and not a proof that no frame is built elsewhere. Not seen: a name
+;; built at run time and handed to eval or environment; a file that is not
+;; among the scanned product sources; a prefix or a rename over a third
+;; library that exports a step again, at the consumer (it is seen at that
+;; library's export).
 (define (alias-names form)
   (cond
     ((not (pair? form)) '())
@@ -696,7 +706,8 @@
            (apply append
              (map (lambda (d)
                     (map (lambda (n) (list n f (cond ((form-name d))
-                                                     ((and (pair? d) (memq (car d) '(import export))) '<alias>)
+                                                     ((and (pair? d) (eq? (car d) 'import)) '<alias>)
+                                                     ((and (pair? d) (eq? (car d) 'export)) '<export>)
                                                      (else '<toplevel>))))
                          (route-names (if (form-name d) (cddr d) d) (form-name d))))
                   (if (and (pair? top) (eq? (car top) 'library)) (cddr top) (list top)))))
@@ -709,7 +720,7 @@
       append-places)
 (want "C48b-9 CONTROL: a frame built in another definition, and a step handed on as a value, are both found; an import, a definition's head and a quoted name are not"
       (route-reading '("x.sc" "test/y.sc")
-                     (lambda (f) '((library (x) (export make-frame) (import (only (theourgia log) make-frame))
+                     (lambda (f) '((library (x) (export hand) (import (only (theourgia log) make-frame))
                                      (define (third a) (make-frame a))
                                      (define hand (list run-intents!))
                                      (define (one-intent! s) (assertion-violation 'one-intent! "no" s))))))
@@ -732,8 +743,16 @@
                          (else
                           '((library (e) (export) (import (rnrs))
                               (define (w) (eval 'make-frame (environment '(theourgia log))))))))))
-      '((<all> "p.sc" <alias>) (make-frame "e.sc" w) (make-frame "p.sc" <alias>) (make-frame "r.sc" <alias>) (run-intents! "x.sc" <alias>)
+      '((<all> "p.sc" <alias>) (make-frame "e.sc" w) (make-frame "p.sc" <alias>) (make-frame "r.sc" <alias>) (run-intents! "x.sc" <export>)
         (session-append! "r.sc" <alias>)))
+
+(define (re-exporter-and-consumer f)
+  (if (string=? f "x.sc")
+      '((library (x) (export make-frame) (import (only (theourgia log) make-frame))))
+      '((library (y) (export) (import (rnrs) (prefix (x) q:)) (define (w s) (q:make-frame s))))))
+(want "C48b-9 CONTROL: a library that exports a step again is found at its export; the bound: a consumer that takes the step from that library under a prefix is not found by itself"
+      (list (route-reading '("x.sc" "y.sc") re-exporter-and-consumer) (route-reading '("y.sc") re-exporter-and-consumer))
+      '(((make-frame "x.sc" <export>)) ()))
 
 ;; ---- C48b-5b: every answer of a request that carried premises -------------------------------------------------
 ;;

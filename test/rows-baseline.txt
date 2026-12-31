@@ -25,7 +25,7 @@ closures 33 41 461b25c48c6ca14746bcc71a50d74be3
 code-symbols-import 21 30 39cd496d3acc2e88223c1ebdd8bff306
 commit-behind 7 18 1c0f6a6dd2a6e8a5bc4918d5a6894431
 commit-consumes 25 28 532f3447c3e92facc178d611f123f25a
-commit-premises 92 96 fecf504abc90abeef01200403c5c5e69
+commit-premises 93 97 9ed8af34a9c8543babf5e8a1d3f51ac1
 commit-text-mode 15 19 5951caa0b512015ff268e0634ab69d23
 commitments-verb 64 68 0dd824c6e0c34c035e3efe325aa8a7ad
 completion-shapes 6 10 271c3c596926806644424a77b8d18c4e
