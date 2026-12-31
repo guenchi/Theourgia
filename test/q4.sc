@@ -362,6 +362,12 @@
 (want "a prefix, and a writer whose validated history cannot be told"
       (state 3 (list (receipt-record R) (item 0 14) (item 1 15)) '() (lambda (w) #f))
       (list 'unknown (list 'batch-open '(present (0 1)) '(next 2) (list 'at (cons W 16)))))
+;; AN ANSWER THAT IS NOT A NUMBER CANNOT SAY EITHER, and it is answered, not
+;; raised: the judgement of a batch that may have run does not leave by a raise
+;; where it has an answer.
+(want "a prefix, and an answer about the writer's history that is not a number"
+      (state 3 (list (receipt-record R) (item 0 14) (item 1 15)) '() (lambda (w) 'cannot-say))
+      (list 'unknown (list 'batch-open '(present (0 1)) '(next 2) (list 'at (cons W 16)))))
 ;; THE POSITION IS THE ENTRY'S. The batch's cursor is 12, so counting from it
 ;; puts item 1 at 15; this receipt declares it at 21.
 (want "entries that are not consecutive: the position asked is the entry's own"

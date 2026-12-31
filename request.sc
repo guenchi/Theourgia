@@ -783,8 +783,9 @@
   ;; contested or waiting is `unknown` before any comparison is made.
   ;;
   ;; `validated` answers, for a writer, the last sequence of that writer's
-  ;; validated history, or #f when it cannot say. Only batch-progress
-  ;; calls it, and only for the first missing item.
+  ;; validated history, or #f when it cannot say; anything that is not an
+  ;; exact integer is read as #f. Only batch-progress calls it, and only for
+  ;; the first missing item.
   (define (batch-state n evidence fingerprint after intervals validated successors)
     ;; THE SIZE IS NOT OPTIONAL. A retry holds the request, so it knows
     ;; how many items the batch has; without it the coverage test and
@@ -1089,7 +1090,7 @@
                 (at (position-after (receipt-item-after receipt next)))
                 (end (validated (car at))))
            (cond
-             ((not (and end (>= end (cdr at))))
+             ((not (and (integer? end) (exact? end) (>= end (cdr at))))
               (list 'unknown (list 'batch-open (list 'present present) (list 'next next) (list 'at at))))
              ((null? present) (list 'planned at))
              (else (list 'partial present at))))))))
