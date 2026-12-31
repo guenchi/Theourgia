@@ -173,6 +173,11 @@ last_ran=""
 # its own: tracked_w is empty between a fixture's end and the count, and
 # tracked_name names a preflight, which has no witness, as well.
 wit_open=""
+# THE LAUNCH WHOSE RESULT IS NOT YET READ, by its name: set before the launch
+# is made, emptied when read_result has returned. tracked_w is emptied when
+# the watcher has ended, which is before its result says what became of the
+# group.
+result_open=""
 tracked_id=""
 tracked_result=""
 launch_n=0
@@ -351,6 +356,7 @@ run_tracked() {
   launch_n=$((launch_n + 1))
   tracked_id="$token.$launch_n"
   tracked_result="$snap_dir/result.$launch_n"
+  result_open=$tracked_name
   perl ./launch.pl --limit "$rt_secs" --out "$rt_out" --result "$tracked_result" \
        --id "$tracked_id" --census-pid "$$" -- "$@" < /dev/null &
   tracked_w=$!
@@ -364,6 +370,7 @@ run_tracked() {
   if read_result "$tracked_result" "$tracked_id" "$tracked_name" && [ -n "$rr_status" ]; then
     rt_st=$rr_status
   fi
+  result_open=""
   # THE RUN THAT STOPS LAUNCHING SAYS WHY, AT THE FIXTURE THAT STOPPED IT.
   # Its reason and that fixture's output are both known here, and
   # the output lives in this run's scratch, which is removed at the end --
@@ -450,8 +457,10 @@ stop_watcher() {
   if [ "$sw_rc" = 0 ]; then
     wait "$tracked_w" 2>/dev/null
     read_result "$tracked_result" "$tracked_id" "$tracked_name"
+    result_open=""
     return 0
   fi
+  result_open=""
   kill_if_same "$tracked_w" "$tracked_w_id" KILL
   wait_gone "$tracked_w" 2
   alive "$tracked_w" || wait "$tracked_w" 2>/dev/null
@@ -512,10 +521,16 @@ count_witness() {
 # roots go, once its launch has been stopped, and said on a line of its own:
 # neither the RED line nor the summary is reached. The exit code does not
 # change. WHAT IS STILL LOST: a line written later by a daemon that left the
-# fixture's group; everything, when the runner itself is sent KILL. A group
-# not seen to end can still be writing, so its count is said as a lower
-# bound, and the roots are then kept. NOT BOUNDED: find, cat, grep and cp have
-# no time limit here (bps and bpgrep above bound ps and pgrep alone).
+# fixture's group. KILL to the runner runs no trap: the roots stay, with the
+# witness in them, and what is lost is the count, this line and the copy.
+# A GROUP NOT SEEN TO END can still be writing, so its count is said as a
+# lower bound, and the roots are then kept. What became of the group is in
+# the launch's result, so a signal between the watcher's end and the
+# reading of the result reads it first, for a preflight as for a fixture; one
+# that lands inside that reading makes its lines twice. A launch that left no
+# whole result is RESULT NOT READ, which keeps the roots too.
+# NOT BOUNDED: find, cat, grep and cp have no time limit here (bps and bpgrep
+# above bound ps and pgrep alone).
 # ---- SA-8 CUT on_signal BEGIN ----
 on_signal() {
   trap '' INT TERM HUP
@@ -534,6 +549,10 @@ on_signal() {
   if [ -n "$tracked_w" ]; then
     stop_watcher
     tracked_w=""
+  fi
+  if [ -n "$result_open" ] && type read_result > /dev/null 2>&1; then
+    read_result "$tracked_result" "$tracked_id" "$tracked_name"
+    result_open=""
   fi
   if [ -n "$wit_open" ] && type count_witness > /dev/null 2>&1; then
     os_name=$wit_open

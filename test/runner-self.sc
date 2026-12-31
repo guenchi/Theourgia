@@ -353,6 +353,12 @@
           "(call-with-output-file (string-append d \"/1\") (lambda (p) (display \"FAIL degeneracy: stand-in: before the signal\\n\" p)))\n"
           "(system (string-append \"chmod 000 '\" d \"/1'\"))\n")))
     (scheme-fixture "sigwitnone" (signal-witness-text ""))
+    ;; Writes one line, arms the sed shim (RS-W signal, the result's window) and
+    ;; ends: the shim holds the runner where it reads this launch's result.
+    (scheme-fixture "sigwitresult"
+      (string-append
+        "(call-with-output-file (string-append (getenv \"THEOURGIA_DEGENERACY_WITNESS\") \"/1\") (lambda (p) (display \"FAIL degeneracy: stand-in: before the signal\\n\" p)))\n"
+        "(call-with-output-file \"sed-armed\" (lambda (o) (write 1 o)) 'replace)\n"))
     ;; The same, under the name of the runner's second preflight.
     (scheme-fixture "structure" (signal-witness-text ""))
     ;; Leaves a scheme process behind, started from a shell.
@@ -1342,9 +1348,10 @@
 ;; TERM once the inner run has written `started`. -> (started runner-pid? done
 ;; rc): RS-15's twenty seconds. PID?: the process that wrote `started` left its
 ;; pid in wait.pid. GO?: that process is not a launch the runner stops, so it is
-;; let go right after the signal, and the trap runs when it ends.
-(define (signalled! c pid? go?)
-  (start! c)
+;; let go right after the signal, and the trap runs when it ends. SHIM: a
+;; directory to put first on the inner run's PATH, or none.
+(define (signalled! c pid? go? . shim)
+  (if (pair? shim) (start! c #f #f (car shim)) (start! c))
   (let* ((started (await (string-append (car c) "/started") 60))
          (runner (pid-registered! (string-append (car c) "/runner.pid"))))
     (when pid? (pid-registered! (string-append (car c) "/wait.pid")))
@@ -1399,6 +1406,50 @@
                         (list got (and (line-with c "ABORTED AT (no launch running; the last to run was ok): signal 15") #t) (witness-said c))
                         '((#t #t #t 143) #t ()))
           '((#t #t #t 143) #t ()))))
+
+;; BETWEEN THE WATCHER'S END AND THE READING OF ITS RESULT the runner has no
+;; watcher to stop and does not yet know what became of the group. A sed first
+;; on PATH holds the first reading of the armed fixture's result: it makes the
+;; cleanup line CLEANUP (or leaves it), says `started` and waits for go; every
+;; later call is the real sed's. -> (c got): the inner run and signalled!'s answer
+(define (signalled-in-result! cleanup)
+  (let ((c (inner! '("ok.py" "probe-roots.sc" "sigwitresult.sc")))
+        (shim (string-append root "/shim-sed-" (or cleanup "as-is"))))
+    (sh "mkdir -p " shim)
+    (spit! (string-append shim "/sed")
+           (string-append
+             "#!/bin/sh\n"
+             "for last in \"$@\"; do :; done\n"
+             "case \"$last\" in */result.*)\n"
+             "  if [ -f sed-armed ] && [ ! -e started ]; then\n"
+             (if cleanup
+                 (string-append "    /usr/bin/sed 's/^cleanup .*/cleanup " cleanup "/' \"$last\" > sed-result && cat sed-result > \"$last\"\n")
+                 "")
+             "    echo 1 > started; i=0\n"
+             "    while [ ! -e go ] && [ \"$i\" -lt 900 ]; do sleep 0.1; i=$((i + 1)); done\n"
+             "  fi ;;\n"
+             "esac\n"
+             "exec /usr/bin/sed \"$@\"\n"))
+    (sh "chmod +x " shim "/sed")
+    (list c (signalled! c #f #t shim))))
+(let* ((cg (signalled-in-result! "unknown")) (c (car cg)) (r (roots-of c)))
+  (want "RS-W signal: TERM before the result of an ended launch was read, the result saying its group could not be: 143, the count is said as a lower bound, and the roots are said kept and are there"
+        (with-account c
+                      (list (cadr cg) (witness-said c) (and (line-with c "GROUP NOT READ for sigwitresult") #t)
+                            (and (line-with c "NOT REMOVED") #t) (and r (file-exists? (car r))))
+                      '((#t #t #t 143) ("WITNESS OF sigwitresult AT THE SIGNAL: 1 line(s), a lower bound, kept as out/sigwitresult.witness") #t #t #t))
+        '((#t #t #t 143) ("WITNESS OF sigwitresult AT THE SIGNAL: 1 line(s), a lower bound, kept as out/sigwitresult.witness") #t #t #t))
+  (when r
+    (for-each (lambda (d) (when (starts-with? d (string-append tmp-base "/ths-snap." (list-ref r 3) ".")) (sh "rm -rf " d)))
+              (snap-dirs (list-ref r 3))))
+  (when (and r (starts-with? (car r) (string-append (cadr c) "/run-"))) (sh "rm -rf " (car r)))
+  (when (and r (starts-with? (cadr r) "/tmp/ths.") (<= (string-length (cadr r)) 20)) (sh "rm -rf " (cadr r))))
+(let* ((cg (signalled-in-result! #f)) (c (car cg)))
+  (want "RS-W signal CONTROL: the same moment with a result that says clean: 143, the count is said whole, nothing is said kept, and both roots are gone"
+        (with-account c
+                      (list (cadr cg) (witness-said c) (and (line-with c "NOT REMOVED") #t) (roots-gone? c))
+                      '((#t #t #t 143) ("WITNESS OF sigwitresult AT THE SIGNAL: 1 line(s), kept as out/sigwitresult.witness") #f #t))
+        '((#t #t #t 143) ("WITNESS OF sigwitresult AT THE SIGNAL: 1 line(s), kept as out/sigwitresult.witness") #f #t)))
 
 (printf "== CLOCK: a clock that cannot be read while stopping a launch is named ==\n")
 ;; A `perl` on PATH that answers the monotonic clock's reading with a word
