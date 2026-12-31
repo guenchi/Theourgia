@@ -667,22 +667,39 @@
     (session-append! "store.sc" one-intent!)
     (write-batch! "store.sc" with-store-write)
     (write-plan-then! "store.sc" with-store-write)))
-;; every occurrence of a route name in FORM, called or handed on; a quoted one
-;; is data (the name a raise reports), not a use
-(define (route-names form)
-  (cond ((and (pair? form) (eq? (car form) 'quote)) '())
-        ((pair? form) (append (route-names (car form)) (route-names (cdr form))))
+;; every occurrence of a route name in FORM, called or handed on, within the
+;; definition OWN. A quoted OWN is the name its raises report and not a use;
+;; any other quoted name counts, for eval takes one.
+(define (route-names form own)
+  (cond ((and (pair? form) (eq? (car form) 'quote) (pair? (cdr form)) (eq? (cadr form) own)) '())
+        ((and (pair? form) (memq (car form) '(import export))) (alias-names form))
+        ((pair? form) (append (route-names (car form) own) (route-names (cdr form) own)))
         ((memq form append-route) (list form))
         (else '())))
-;; the library's name, exports and imports hold names and no uses
+;; A STEP UNDER ANOTHER NAME IS SEEN WHERE IT IS GIVEN THAT NAME, in an import
+;; or an export, for the body then holds the other name only: the route names a
+;; `rename` gives a new one, those a `prefix` covers, and <all> for a prefix
+;; over the whole of the log's or the store's library. A plain import is no use.
+(define (alias-names form)
+  (cond
+    ((not (pair? form)) '())
+    ((and (eq? (car form) 'prefix) (pair? (cdr form)))
+     (let ((named (route-names (cadr form) #f)))
+       (if (member (cadr form) '((theourgia log) (theourgia store))) '(<all>) (append named (alias-names (cadr form))))))
+    ((eq? (car form) 'rename)
+     (append (filter (lambda (n) (memq n append-route)) (map car (filter pair? (cdr form))))
+             (alias-names (cdr form))))
+    (else (append (alias-names (car form)) (alias-names (cdr form))))))
 (define (route-places f forms)
   (apply append
     (map (lambda (top)
            (apply append
              (map (lambda (d)
-                    (map (lambda (n) (list n f (or (form-name d) '<toplevel>)))
-                         (route-names (if (form-name d) (cddr d) d))))
-                  (if (and (pair? top) (eq? (car top) 'library)) (cddddr top) (list top)))))
+                    (map (lambda (n) (list n f (cond ((form-name d))
+                                                     ((and (pair? d) (memq (car d) '(import export))) '<alias>)
+                                                     (else '<toplevel>))))
+                         (route-names (if (form-name d) (cddr d) d) (form-name d))))
+                  (if (and (pair? top) (eq? (car top) 'library)) (cddr top) (list top)))))
          forms)))
 (define (route-reading files reader)
   (list-sort key<? (apply append (map (lambda (f) (route-places f (reader f)))
@@ -697,6 +714,26 @@
                                      (define hand (list run-intents!))
                                      (define (one-intent! s) (assertion-violation 'one-intent! "no" s))))))
       '((make-frame "x.sc" third) (run-intents! "x.sc" hand)))
+
+(want "C48b-9 CONTROL: a step brought in under another name is found at its import -- renamed, prefixed, or renamed by an export -- and so is one named to eval; a raise's own name is not"
+      (route-reading '("r.sc" "p.sc" "x.sc" "e.sc")
+                     (lambda (f)
+                       (cond
+                         ((string=? f "r.sc")
+                          '((library (r) (export) (import (rename (only (theourgia log) make-frame session-append!)
+                                                                  (make-frame frame) (session-append! append-record!)))
+                              (define (w s) (append-record! s (frame s))))))
+                         ((string=? f "p.sc")
+                          '((import (chezscheme) (prefix (only (theourgia log) make-frame) l:) (prefix (theourgia log) m:)
+                                    (only (theourgia log) session-append!))
+                            (define (w s) (l:make-frame s))))
+                         ((string=? f "x.sc")
+                          '((library (x) (export (rename (run-intents! go!))) (import (rnrs)) (define (run-intents! s) (raise 'run-intents!)))))
+                         (else
+                          '((library (e) (export) (import (rnrs))
+                              (define (w) (eval 'make-frame (environment '(theourgia log))))))))))
+      '((<all> "p.sc" <alias>) (make-frame "e.sc" w) (make-frame "p.sc" <alias>) (make-frame "r.sc" <alias>) (run-intents! "x.sc" <alias>)
+        (session-append! "r.sc" <alias>)))
 
 ;; ---- C48b-5b: every answer of a request that carried premises -------------------------------------------------
 ;;

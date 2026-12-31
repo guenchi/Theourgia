@@ -4135,6 +4135,8 @@
           (on-plan (and (> (length rest) 5) (list-ref rest 5)))
           (state (reduce-empty))
           (t-start (timing-call request-begin!)))
+      ;; THE SESSION BELOW IS THE OTHER ARM OF THIS `or`, left at its own
+      ;; indentation on purpose.
       (or (write-entry-refusal actor req)
       (let* ((s (timed 'load-replay (provided-begin store (deliver-into state #f))))
              ;; THE VERDICT'S DISCOVERIES, answered from this session's load

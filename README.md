@@ -4327,10 +4327,11 @@ malformed-req-id)`.
 **The store's write entry checks two things more, for a program that calls it
 rather than the command line.** An item of a tracked batch has an identity of its
 own, which the store derives from the batch's id; no caller may write under one.
-So a request whose id is not a string of that form is `(error bad-request (reason
-request-id-not-a-string))`, and a caller's actor in the form the store gives the
-records of a request is `(error bad-request (reason actor-is-a-request))`. Both
-are answered before anything of the store is read, and nothing is written.
+So a request whose id is not a string of that form is answered `((error bad-request
+(reason request-id-not-a-string)))`, and a caller's actor in the form the store gives
+the records of a request `((error bad-request (reason actor-is-a-request)))`: a list
+of one answer, as the entry answers every write with a list. Both are answered
+before anything of the store is read, and nothing is written.
 
 ### What a request is answered with
 
