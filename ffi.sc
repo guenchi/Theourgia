@@ -867,8 +867,8 @@
   ;; fixture keep its own registry -- without it every test on a machine
   ;; would share one water mark. It is also a switch that lets a process
   ;; ignore a rollback, which is exactly what the registry exists to
-  ;; catch, so a non-default value announces itself on startup rather
-  ;; than being silently in force.
+  ;; catch, so a value set when this library's body first runs is announced
+  ;; (machine-home-announced below) rather than being silently in force.
   ;; AN ENVIRONMENT VARIABLE THAT IS SET TO NOTHING IS NOT SET.
   ;;
   ;; NEVER: `(or (getenv "X") default)` GETS THIS WRONG, and the wrong answer
