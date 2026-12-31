@@ -1933,7 +1933,10 @@
 ;; is no program the runner runs is red, and so is one that has a shape.
 ;; WHAT IT DOES NOT SEE, and does not claim: an earlier exit; a guard that
 ;; answers 0; whether the argument depends on the count. S2 reads the last
-;; element, not control flow. It is the shape of the ending that is read.
+;; element, not control flow. It is the shape of the ending that is read, by
+;; NAMES, NOT BINDINGS, as above: a quoted list (exit bad) standing last in a
+;; scheduler's body is taken for an exit form, and a file that rebinds exit or
+;; start-scheduler is not seen.
 ;; THE HELPERS ARE THE RUNNER'S OWN: the names its loop skips, read from that
 ;; line of run-fixtures.sh; a line that is not there once is red.
 ;; THE PYTHON FIXTURES ARE OUTSIDE IT, since scheme's reader does not read
@@ -1943,7 +1946,7 @@
 ;; count.
 (define python-fixtures '("datum-processes.py" "q8-cli.py" "working-processes.py"))
 (define endings-listed
-  '(("prints readings for a person and judges none, so it has no failure to report"
+  '(("prints readings for a person and judges none: a wrong one is reported by nothing"
      "actor-check.sc" "actor-cost.sc" "crc-cost.sc" "dep-check.sc" "devino.sc" "ffiprobe.sc" "inode-detect.sc"
      "link-barrier.sc" "reader-creates.sc" "smoke-crc32.sc" "smoke-shortwrite.sc" "smoke-wire-trace.sc"
      "verify-guard.sc" "verify-l4.sc")
