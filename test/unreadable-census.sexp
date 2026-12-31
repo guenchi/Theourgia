@@ -1969,8 +1969,9 @@
 ;; unrecorded: (file enclosing-definitions name count kind reason)
 ;;   every occurrence of the five names through which ffi.sc writes without
 ;;   recording the write for the barrier; kind is binding (an import, an
-;;   export or a definition's head) or use. A use's reason says why what it
-;;   writes is nothing of a store.
+;;   export or a definition's head) or use. A use's reason says why nothing
+;;   of a store is written unrecorded there: what is written is no store's,
+;;   or the flag passed records it, or the use is a body's own wrapper.
 (unrecorded
   ("degeneracy.sc" () file-append-unrecorded! 1 binding "import, for the witness line")
   ("degeneracy.sc" (degeneracy-witness!) file-append-unrecorded! 1 use "the witness line of a degeneracy violation, in the directory a test run names: no store's file")

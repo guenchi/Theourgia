@@ -228,7 +228,7 @@ tmp-paths 49 128 e36ea9157afabdf514e4c6fd01b99eac
 tree-round-trip 0 5 9b9c8d576a75dd1369716549cd7fdc7b
 unreadable-acknowledge-routes 70 79 6bf476dc5201f413a2774b6a96ee7c57
 unreadable-adopt 34 47 d5198da5a37ef8be43bb0ae67e6dbb49
-unreadable-census 48 53 df6727bf114424cac72a5e2d8bce9881
+unreadable-census 48 53 f5eff78d90540435337d9cc3240a0952
 unreadable-drafts 17 25 f36ea394a1ab7fb587273b23f87120d5
 unreadable-publish 12 20 ae7610546e09c281d96437d738382db9
 unreadable-routes 88 100 7b01061e3352c13938415f9c256f2b98

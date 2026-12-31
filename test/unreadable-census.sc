@@ -540,10 +540,12 @@
 
 ;; ---- the unrecorded writes of ffi.sc ------------------------------------
 ;;
-;; KEY: NOTHING OF A STORE IS WRITTEN THROUGH THESE NAMES. ffi.sc makes a
-;; directory, makes a file and appends to one without recording the write
-;; for the durability barrier; three procedures offer that to the other
-;; libraries, and two bodies inside ffi.sc take the choice as a flag. Every
+;; KEY: NOTHING OF A STORE IS WRITTEN UNRECORDED THROUGH THESE NAMES. ffi.sc
+;; makes a directory, makes a file and appends to one without recording the
+;; write for the durability barrier; three procedures offer that to the other
+;; libraries, and two bodies inside ffi.sc take the choice as a flag. The
+;; bodies' recorded callers, mkdir-p! and file-ensure!, do write a store's:
+;; they pass the flag that records, and are pinned as such. Every
 ;; occurrence of the five names in every production file, ffi.sc included,
 ;; is pinned with its reason in the .sexp's `unrecorded` form, both ways: a
 ;; new caller is red, and so is a pin whose place is gone. An import, an
