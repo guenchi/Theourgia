@@ -149,6 +149,7 @@ jobs:
           git -C lib/igropyr rev-parse HEAD
           rm -rf lib/theourgia/.git lib/igropyr/.git lib/theourgia/.github
           echo "so files: $(find lib -name '*.so' | wc -l)"
+          echo "the locale the annotations are cut under, en_US.UTF-8: $(locale -a | grep -c '^en_US\.UTF-8$') here; the step's own: LC_ALL=${LC_ALL:-unset} LANG=${LANG:-unset}"
       - name: the whole suite
         run: |
           set +e
@@ -203,6 +204,20 @@ jobs:
           # all in awk (BSD sed reads no \r); a `::` inside the message is data,
           # read only at a line's start.
           esc() { printf '%s' "$1" | awk 'BEGIN { ORS = "" } { gsub("%", "%25"); gsub("\r", "%0D"); if (NR > 1) printf "%%0A"; print }'; }
+          # A HARD LINE IN AN ANNOTATION KEEPS ITS END. A row's FAIL line is its
+          # title, then its answer, then what was wanted, so a line cut at its
+          # start alone can lose the answer. At most 1200 characters: whole;
+          # longer: its first 300, the mark ` [...] `, and its last 800.
+          # CHARACTERS, WHATEVER THE STEP'S LOCALE IS: it sets en_US.UTF-8 for its
+          # own length and substrings, in a subshell, so none is split and the
+          # caller's locale is untouched. (The step "what this run is on" prints
+          # whether that locale exists. Were it missing, bash would keep the
+          # caller's: under C the cuts would count bytes and could split one.)
+          keep_ends() (
+            LC_ALL=en_US.UTF-8; s=$1; n=${#s}
+            if [ "$n" -le 1200 ]; then printf '%s' "$s"
+            else printf '%s [...] %s' "${s:0:300}" "${s:$((n - 800))}"; fi
+          )
           grep -q 'fixtures run:' suite.log || {
             echo "::error::$(esc "the suite printed no summary: it did not run to its end (suite rc $(cat suite.rc), $started to $ended)")"
             echo "the suite printed no summary: it did not run to its end"; exit 1; }
@@ -241,14 +256,14 @@ jobs:
             if [ -z "$pat" ]; then
               echo "UNEXPECTED $fx: not in known-red.txt; alone it answered rc $(cat "rerun/$fx.rc" 2>/dev/null || echo ?)" >> verdict.txt
               printf '%s\n' "$hard" | cut -c1-200 >> verdict.txt; unexpected=$((unexpected+1))
-              printf '%s\t%s\n' "$fx" "$red; not in known-red.txt; $alone; first hard line: $(printf '%s\n' "$hard" | head -1 | cut -c1-200)$said" >> errors.txt
+              printf '%s\t%s\n' "$fx" "$red; not in known-red.txt; $alone; first hard line: $(keep_ends "$(printf '%s\n' "$hard" | head -1)")$said" >> errors.txt
             elif [ -z "$hard" ]; then
               echo "UNEXPECTED $fx: red with no hard line (rc, sentinel, counters or witness)" >> verdict.txt; unexpected=$((unexpected+1))
               printf '%s\t%s\n' "$fx" "$red; red with no hard line (rc, sentinel, counters or witness); $alone$said" >> errors.txt
             elif printf '%s\n' "$hard" | grep -v -E "$pat" > /dev/null; then
               echo "UNEXPECTED $fx: a hard line outside its known class:" >> verdict.txt
               printf '%s\n' "$hard" | grep -v -E "$pat" | cut -c1-200 >> verdict.txt; unexpected=$((unexpected+1))
-              printf '%s\t%s\n' "$fx" "$red; a hard line outside its known class; $alone; first such line: $(printf '%s\n' "$hard" | grep -v -E "$pat" | head -1 | cut -c1-200)$said" >> errors.txt
+              printf '%s\t%s\n' "$fx" "$red; a hard line outside its known class; $alone; first such line: $(keep_ends "$(printf '%s\n' "$hard" | grep -v -E "$pat" | head -1)")$said" >> errors.txt
             else
               n=$(printf '%s\n' "$hard" | wc -l | tr -d ' ')
               echo "known $fx: $n hard line(s), all in its class; judge it on the development machine" >> verdict.txt
