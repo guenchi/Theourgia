@@ -24,6 +24,15 @@
 ;;         reads about 2, one that asks a whole-store question per file about 4.
 ;;         The arms are interleaved and each is read by its smallest of three,
 ;;         so a load that moves meanwhile falls on both. Wall time is not used.
+;;         A SECOND SET, ASKED ONLY WHEN THE ROW WOULD BE RED: a judged verb
+;;         whose ratio from its nine readings is not under the bound takes
+;;         three more rounds, the same R, clock and order, and is judged by
+;;         each arm's least over all six. One repeat, never a third set; a
+;;         verb under the bound at nine takes nothing more. A least can only
+;;         come down, so growth in both sets stays red. The second set has a
+;;         line of its own. Export-code's is the long one: its three rounds
+;;         took 161 s of wall time and 14 s of CPU (2026-12-31, plain) where
+;;         each other verb's took 2 to 4 s.
 ;;         EXPORT-CODE IS READ BY USER CPU (F503) where struct rusage's layout
 ;;         has been read (darwin): its system time, the kernel's per-file
 ;;         writes, is printed beside and judges nothing, and R is calibrated
@@ -49,7 +58,8 @@
 ;;         written out: the readings it took, the rounds, the R its readings
 ;;         asked (the questions counted, over the arms and the rounds) and
 ;;         the calibration probes it made. A judged verb takes nine readings
-;;         in three rounds after at least one probe, its R the machine's and
+;;         in three rounds, or eighteen in six where its first ratio was not
+;;         under the bound, after at least one probe, its R the machine's and
 ;;         not pinned; under the switch export-code, changed-files and outline
 ;;         take three readings in one round of R 1, with no probe. Its reading
 ;;         prints each verb's clock, and for a user-CPU clock both shares.
@@ -63,6 +73,13 @@
 ;;         (cpu-time) and a NOTE, judged as before: through the verdict
 ;;         the rows use, a stand-in platform's choice reads red over the
 ;;         bound and green under it (under the switch, not judged).
+;;   GR-1e the second set's rule, on the stand-in clock with a cost per
+;;         reading, for a verb name judged plain and under the switch: (a) a
+;;         large arm slow in the whole first set and clean in the second is
+;;         green after eighteen readings; (b) one that quadruples in both is
+;;         red after eighteen and no more; (c) one under the bound at nine
+;;         takes nine; (d) one whose second set alone would be green is red,
+;;         for the verdict is of all six.
 ;;   GR-2  where the work is counted: the path questions an export asks, each
 ;;         counted by the holders it examines (pending-work-counter's `path`),
 ;;         under 2.2 times on the larger store.
@@ -370,6 +387,32 @@
 ;; decide through here, so a verdict the NOTE path dropped is red there.
 (define (gr1-verdict name c ratio)
   (if (judged? name) (< ratio 2.6) 'not-judged))
+;; THE SECOND SET, decided here alone, for the rows and for GR-1e's stand-ins.
+;; TAKE is a thunk answering one set of readings, as `readings` does. -> (one
+;; all verdict): the first set; every reading taken, the first set alone or
+;; both merged arm by arm with each arm's least over all; and the verdict of
+;; all. A second set is taken when the first one's verdict is #f, that is
+;; judged and not under the bound: a verb not judged reads not-judged and
+;; takes none. One repeat, whatever it reads.
+(define (both-sets one two)
+  (let ((arms (map append (cadr one) (cadr two))))
+    (list (map least-judged arms) arms)))
+(define (judged-sets name c take)
+  (let* ((one (take)) (v (gr1-verdict name c (gr1-ratio (car one)))))
+    (if (eq? v #f)
+        (let ((all (both-sets one (take))))
+          (list one all (gr1-verdict name c (gr1-ratio (car all)))))
+        (list one one v))))
+(define (count-of set) (apply + (map length (cadr set))))
+;; -> the line a second set is said by, or #f when none was taken
+(define (second-set-line name one all)
+  (and (> (count-of all) (count-of one))
+       (format "GR-1 ~a: a second set taken, the first ratio ~,2f being not under the bound; its ~a readings ~s; each arm's least over all ~a: empty ~a small ~a large ~a, ratio ~,2f"
+               name (gr1-ratio (car one)) (- (count-of all) (count-of one))
+               (map (lambda (o a) (map (lambda (x) (shown-ms (judged-ms x))) (list-tail a (length o)))) (cadr one) (cadr all))
+               (count-of all)
+               (shown-ms (judged-ms (car (car all)))) (shown-ms (judged-ms (cadr (car all)))) (shown-ms (judged-ms (caddr (car all))))
+               (gr1-ratio (car all)))))
 ;; THE SCHEDULE OF ONE VERB, decided here alone from whether its row is judged:
 ;; -> (R rounds). A judged verb is calibrated and read in three rounds; one
 ;; printed and not judged takes one round of one question, no calibration.
@@ -377,10 +420,11 @@
   (if (judged? (car v))
       (list (repeats (car v) (cdr v) clock) 3)
       (list 1 1)))
-;; ((verb readings rounds R probes) ...), newest first, for GR-1b: what was
-;; done, counted where it happened -- the readings and the rounds from what
-;; `readings` returned, R from the questions its runs asked, the probes from
-;; probes-made -- not read back from `schedule`'s plan
+;; ((verb readings rounds R probes clock shares first-ratio) ...), newest
+;; first, for GR-1b: what was done, counted where it happened -- the readings
+;; and the rounds from what `readings` returned, both sets where two were
+;; taken, R from the questions its runs asked, the probes from probes-made --
+;; not read back from `schedule`'s plan
 (define readings-taken '())
 (for-each
   (lambda (v)
@@ -393,20 +437,23 @@
            (asked 0)
            (counted (lambda (st) (set! asked (+ asked 1)) ((cdr v) st)))
            (c1 (clock! (format "GR-1 ~a calibration" (car v))))
-           (taken (readings counted reps (cadr plan) (cadr c)))
+           (sets (judged-sets (car v) c (lambda () (readings counted reps (cadr plan) (cadr c)))))
+           (taken (car sets))
+           (all (cadr sets))
            (c2 (clock! (format "GR-1 ~a readings" (car v))))
-           (count (apply + (map length (cadr taken))))
+           (count (count-of taken))
            (r (map judged-ms (car taken)))
            (shown (map cdr (car taken)))
            (ratio (gr1-ratio (car taken)))
-           (verdict (gr1-verdict (car v) c ratio))
+           (verdict (caddr sets))
            (judged (not (eq? verdict 'not-judged))))
-      (let ((rounds (length (car (cadr taken)))))
+      (let ((rounds (length (car (cadr all)))))
         (set! readings-taken
-              (cons (list (car v) count rounds (/ asked (* 3 rounds)) probes (car c)
+              (cons (list (car v) (count-of all) rounds (/ asked (* 3 rounds)) probes (car c)
                           (if (eq? (car c) 'user)
                               (list 'user-ms (map shown-ms r) 'system-ms (map (lambda (x) (shown-ms (car x))) shown))
-                              '()))
+                              '())
+                          ratio)
                     readings-taken)))
       (printf "~a ~a: R ~a, ~a ms empty ~a small ~a large ~a, ratio ~,2f~a; the ~a readings ~s\n"
               (if judged "GR-1" "GR-1 reading (not judged)") (car v) reps
@@ -417,6 +464,7 @@
                   "")
               (case count ((9) "nine") ((3) "three") (else count))
               (map (lambda (arm) (map (lambda (x) (shown-ms (judged-ms x))) arm)) (cadr taken)))
+      (let ((line (second-set-line (car v) taken all))) (when line (printf "~a\n" line)))
       (want (format "GR-1 ~a on twice the store costs under 2.6 times, its empty-store cost taken off (under the switch, for export-code, changed-files and outline: not judged)" (car v))
             verdict
             (if (judged? (car v)) #t 'not-judged))))
@@ -424,24 +472,28 @@
 ;; GR-1b, THE SCHEDULE TAKEN: what was done for each verb, against the list for
 ;; the mode written out here, not computed by `schedule`. A verb that made a
 ;; probe shows `calibrated` in R's place, its R being the machine's; one that
-;; made none shows the R its readings asked.
-(printf "GR-1b reading (verb readings rounds R probes clock shares): ~s\n" (reverse readings-taken))
-(want "GR-1b what the schedule did for each verb is its mode's: plain, every verb nine readings in three rounds, calibrated by at least one probe; under the switch the same for check, conflicts, log and read, and three readings in one round of R 1 with no probe for export-code, changed-files and outline"
+;; made none shows the R its readings asked. A judged verb's readings are read
+;; against its own first ratio: nine in three rounds when that was under the
+;; bound, eighteen in six when it was not, and no other pair.
+(define (judged-entry verb)
+  (if (< (list-ref (assq verb readings-taken) 7) 2.6)
+      (list verb 9 3 'calibrated 'probed)
+      (list verb 18 6 'calibrated 'probed)))
+(printf "GR-1b reading (verb readings rounds R probes clock shares first-ratio): ~s\n" (reverse readings-taken))
+(want "GR-1b what the schedule did for each verb is its mode's: plain, every verb nine readings in three rounds, or eighteen in six where its first ratio was not under the bound, calibrated by at least one probe; under the switch the same for check, conflicts, log and read, and three readings in one round of R 1 with no probe for export-code, changed-files and outline"
       (map (lambda (e)
              (let ((verb (car e)) (count (cadr e)) (rounds (caddr e)) (r (cadddr e)) (probes (car (cddddr e))))
                (list verb count rounds (if (> probes 0) 'calibrated r) (if (> probes 0) 'probed 'no-probe))))
            (reverse readings-taken))
       (if switched?
-          '((check 9 3 calibrated probed) (conflicts 9 3 calibrated probed) (export-code 3 1 1 no-probe)
-            (changed-files 3 1 1 no-probe) (outline 3 1 1 no-probe) (log 9 3 calibrated probed) (read 9 3 calibrated probed))
-          '((check 9 3 calibrated probed) (conflicts 9 3 calibrated probed) (export-code 9 3 calibrated probed)
-            (changed-files 9 3 calibrated probed) (outline 9 3 calibrated probed) (log 9 3 calibrated probed)
-            (read 9 3 calibrated probed))))
+          (list (judged-entry 'check) (judged-entry 'conflicts) '(export-code 3 1 1 no-probe)
+                '(changed-files 3 1 1 no-probe) '(outline 3 1 1 no-probe) (judged-entry 'log) (judged-entry 'read))
+          (map judged-entry '(check conflicts export-code changed-files outline log read))))
 
 ;; GR-1c AND GR-1d, THE CLOCK'S RULE ON A STAND-IN. A stand-in verb advances a
 ;; stand-in clock of (user system) by set amounts per arm, and is read by the
-;; same readings, cpu-of and gr1-ratio as the rows above, so the verdict's
-;; inputs are known and only the rule is judged.
+;; same readings, cpu-of, gr1-ratio and judged-sets as the rows above, so the
+;; verdict's inputs are known and only the rule is judged.
 (define stand-in-user 0)
 (define stand-in-system 0)
 (define (stand-in-clock) (list stand-in-user stand-in-system))
@@ -451,13 +503,16 @@
     (let ((c (cdr (assq arm costs))))
       (set! stand-in-user (+ stand-in-user (car c)))
       (set! stand-in-system (+ stand-in-system (cdr c))))))
-;; -> (ratio verdict) of the stand-in verb, three rounds of R 1, the verdict
-;; export-code's row would give it: gr1-verdict with a user-CPU clock choice
-;; (not-judged under the switch, which exempts export-code)
+;; -> the sets judged-sets takes and judges for RUN under the verb name NAME,
+;; three rounds of R 1 a set, with a user-CPU clock choice
+(define (stand-in-sets name run)
+  (judged-sets name (list 'user stand-in-clock #f)
+               (lambda () (readings run 1 3 stand-in-clock '(empty small large)))))
+;; -> (ratio verdict) of the stand-in verb, the verdict export-code's row would
+;; give it (not-judged under the switch, which exempts export-code)
 (define (stand-in-verdict costs)
-  (let* ((taken (readings (stand-in-run costs) 1 3 stand-in-clock '(empty small large)))
-         (ratio (gr1-ratio (car taken))))
-    (list ratio (gr1-verdict 'export-code (list 'user stand-in-clock #f) ratio))))
+  (let ((sets (stand-in-sets 'export-code (stand-in-run costs))))
+    (list (gr1-ratio (car (cadr sets))) (caddr sets))))
 (define stand-in-system-heavy '((empty 10 . 10) (small 110 . 100) (large 210 . 1000)))
 (define stand-in-user-quadruples '((empty 10 . 10) (small 110 . 100) (large 410 . 100)))
 (printf "GR-1c reading (ratio verdict): system share ten times for twice the store ~s; user share four times ~s\n"
@@ -485,6 +540,42 @@
       (let ((s (gr1-clock 'export-code 'stand-in-platform)))
         (list (gr1-verdict 'export-code s 3.0) (gr1-verdict 'export-code s 2.0)))
       (if switched? '(not-judged not-judged) '(#f #t)))
+
+;; GR-1e, THE SECOND SET'S RULE, on the stand-in clock with a cost per reading:
+;; COSTS being ((arm user ...) ...), an arm's k-th reading takes its k-th
+;; amount, so a set can differ from the one before it. The verb name is check,
+;; judged plain and under the switch, so these rows read the same in both.
+;; Each arm holds nine amounts, three sets' worth: a third set would be
+;; counted, not stopped by the end of a list.
+(define (stand-in-by-reading costs)
+  (let ((left (map (lambda (c) (cons (car c) (cdr c))) costs)))
+    (lambda (arm)
+      (let ((e (assq arm left)))
+        (set! stand-in-user (+ stand-in-user (cadr e)))
+        (set-cdr! e (cddr e))))))
+;; -> (verdict readings second-line?) for COSTS, its ratios printed first
+(define (second-set-reading label costs)
+  (let* ((sets (stand-in-sets 'check (stand-in-by-reading costs)))
+         (one (car sets)) (all (cadr sets)) (line (second-set-line 'check one all)))
+    (printf "GR-1e ~a reading: first ratio ~,2f, ratio of all ~,2f, readings ~a, second line ~s\n"
+            label (gr1-ratio (car one)) (gr1-ratio (car all)) (count-of all) line)
+    (list (caddr sets) (count-of all) (string? line))))
+(want "GR-1e (a) a large arm 1.5 times as long in the whole first set and clean in the second is green after eighteen readings, and the second set is said"
+      (second-set-reading "(a)" '((empty 10 10 10 10 10 10 10 10 10) (small 110 110 110 110 110 110 110 110 110)
+                                  (large 310 310 310 210 210 210 210 210 210)))
+      '(#t 18 #t))
+(want "GR-1e (b) a user share four times for twice the store in both sets is red after eighteen readings, with no third set"
+      (second-set-reading "(b)" '((empty 10 10 10 10 10 10 10 10 10) (small 110 110 110 110 110 110 110 110 110)
+                                  (large 410 410 410 410 410 410 410 410 410)))
+      '(#f 18 #t))
+(want "GR-1e (c) a verb under the bound at nine readings takes nine, and no second set is said"
+      (second-set-reading "(c)" '((empty 10 10 10 10 10 10 10 10 10) (small 110 110 110 110 110 110 110 110 110)
+                                  (large 210 210 210 210 210 210 210 210 210)))
+      '(#t 9 #f))
+(want "GR-1e (d) a small arm slow in the second set only does not turn a red green: the verdict is of all six readings of each arm, not of the second set"
+      (second-set-reading "(d)" '((empty 10 10 10 10 10 10 10 10 10) (small 110 110 110 210 210 210 210 210 210)
+                                  (large 410 410 410 410 410 410 410 410 410)))
+      '(#f 18 #t))
 
 ;; ---- the work, counted ----------------------------------------------------
 ;; ONE RUN OF A VERB COUNTS EVERY KIND AT ONCE: -> a procedure from a kind to
