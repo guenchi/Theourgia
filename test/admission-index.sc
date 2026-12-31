@@ -470,6 +470,8 @@
       (list (reference-kind #f) (reference-kind #t))
       '(absent procedure))
 
+(want "SCRATCH a line of 330 characters, longer than the old cut and within the new limit: its title is long, its title is long, its title is long, its title is long, "
+      (make-string 123 #\a) "the end of the line of 330")
 (system (string-append "rm -rf '" root "'"))
 (printf "~%~a failures~%rows: ~a~%admission-index complete~%" bad rows)
 (exit (if (= bad 0) 0 1))

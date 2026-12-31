@@ -1406,6 +1406,9 @@
             (let ((now (daemon-pids))) (and (> (string-length now) 0) (not (string=? now killed-pids)))))
       (list 0 'the-same-outline 'the-daemon-served-it "1" #t))
 
+(want "SCRATCH a line of 3000 characters"
+      (string-append (make-string 249 #\a) (make-string 20 #\x65e5) (make-string 1878 #\b) (make-string 25 #\x65e5) (make-string 751 #\c))
+      "the end of the line of 3000")
 (kill-daemons!)
 (system (string-append "rm -rf " here " " sock-here))
 (printf "rows: ~a\n~a failures\nclient-program complete\n" rows bad)
