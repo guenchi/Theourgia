@@ -689,7 +689,11 @@
 ;; built at run time and handed to eval or environment; a file that is not
 ;; among the scanned product sources; a prefix or a rename over a third
 ;; library that exports a step again, at the consumer (it is seen at that
-;; library's export).
+;; library's export); a step that a `prefix` over an `except` lets through, for
+;; the selectors inside an import set are read as text and not resolved.
+;; AND IT CAN NAME WHAT IS NO USE: a step such an `except` leaves out, a quoted
+;; name that is only data, an alias nobody uses, a local variable of a step's
+;; name. Each is a place to look at, and is listed or renamed.
 (define (alias-names form)
   (cond
     ((not (pair? form)) '())
@@ -718,7 +722,7 @@
 (want "C48b-9 every place of a product source that names a step of an append's route is the pinned list's"
       (route-reading (source-files) read-source)
       append-places)
-(want "C48b-9 CONTROL: a frame built in another definition, and a step handed on as a value, are both found; an import, a definition's head and a quoted name are not"
+(want "C48b-9 CONTROL: a frame built in another definition, and a step handed on as a value, are both found; a plain import, a definition's head and the definition's own quoted name are not"
       (route-reading '("x.sc" "test/y.sc")
                      (lambda (f) '((library (x) (export hand) (import (only (theourgia log) make-frame))
                                      (define (third a) (make-frame a))
@@ -726,7 +730,7 @@
                                      (define (one-intent! s) (assertion-violation 'one-intent! "no" s))))))
       '((make-frame "x.sc" third) (run-intents! "x.sc" hand)))
 
-(want "C48b-9 CONTROL: a step brought in under another name is found at its import -- renamed, prefixed, or renamed by an export -- and so is one named to eval; a raise's own name is not"
+(want "C48b-9 CONTROL: a step given another name is found where it is given it -- renamed or prefixed by an import, renamed by an export -- and so is one named to eval; a raise's own name is not"
       (route-reading '("r.sc" "p.sc" "x.sc" "e.sc")
                      (lambda (f)
                        (cond
