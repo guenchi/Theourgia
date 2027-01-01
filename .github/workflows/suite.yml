@@ -244,6 +244,9 @@ jobs:
           # of these lines: under an explicit THEOURGIA_FIXTURE_LIMIT, as above,
           # the runner does not call that check, and were it called, its own two
           # lower-case lines would not be among the findings.
+          # THE LOG IS READ AS TEXT, as by every reading of it here: were it to hold
+          # a NUL, grep would answer any line looked for with its own, "Binary file
+          # ... matches", which is not the exempt one: an error, not a pass.
           grep -E '^(REFUSING: |NOT REMOVED)' suite.log | grep -v -E '^REFUSING: [0-9]+ fixture\(s\) not green$' | cut -c1-300 > refusals.txt
           code=$(cat suite.rc 2>/dev/null)
           [ "$code" = 0 ] || grep -q -E '^(REFUSING: |NOT REMOVED)' suite.log || echo "the runner ended with ${code:-no code} and printed no REFUSING line" > refusals.txt
