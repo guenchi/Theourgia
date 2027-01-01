@@ -1939,20 +1939,36 @@
 ;; start-scheduler is not seen.
 ;; THE HELPERS ARE THE RUNNER'S OWN: the names its loop skips, read from that
 ;; line of run-fixtures.sh; a line that is not there once is red. A NAME IT
-;; SKIPS BECAUSE IT RAN BEFORE THE LOOP IS READ ALL THE SAME: every .sc the
-;; runner launches by its literal name (a run_tracked line) is a program here,
-;; and those names are pinned, so a preflight that is added, or a line this
-;; reading no longer matches, is red. It does not take a launch whose program
-;; is a variable (the loop's own line), nor a program another fixture starts.
-;; IT TAKES LAUNCHES OF SCHEME ONLY: a preflight launched by name with python3
-;; (there is none) would be seen neither here nor by the python names below,
-;; which are the loop's.
+;; SKIPS BECAUSE IT RAN BEFORE THE LOOP IS READ ALL THE SAME: a .sc the
+;; runner launches by its literal name is a program here. Those names are read
+;; in the one spelling the runner uses (run_tracked after spaces, scheme
+;; --script, a bare name), and a launch in another spelling gives no name.
+;; SO THE LAUNCH LINES THEMSELVES ARE PINNED, WHOLE: every line of
+;; run-fixtures.sh that names run_tracked and is no comment line, without the
+;; spaces and tabs at its ends, is one of the lines below, in the file's
+;; order. A launch added through run_tracked is red however it is spelled, and
+;; so is a launch line changed or removed. The price: a limit changed from 120
+;; to 180 is red too, and whoever changes such a line renews the list, and
+;; looks whether the program it launches is read here. A line that names
+;; run_tracked after other text, in a function's body or in a comment at its
+;; end, is read like any other.
+;; WHAT THE PIN DOES NOT SEE: a program started on a line that does not name
+;; run_tracked, which is also a call of a function that wraps it and what
+;; follows a launch's backslash on the next line; and a launch in another
+;; file: the runner sources none, the one shell script it runs,
+;; row-baseline-check.sh, launches nothing, and what a fixture starts itself
+;; is not read.
 ;; THE PYTHON FIXTURES ARE OUTSIDE IT, since scheme's reader does not read
 ;; them; the ones the runner runs are pinned by name, so a new one is red
 ;; until it is added here with how it ends: datum-processes and
 ;; working-processes by an assert that raises, q8-cli by SystemExit on its
 ;; count.
 (define launched-fixtures '("expansion-branches.sc" "structure.sc"))
+(define pinned-launch-lines
+  '("run_tracked() {"
+    "run_tracked 120 \"$out/preflight.out\" preflight scheme --script expansion-branches.sc"
+    "run_tracked 120 \"$out/structure.out\" structure scheme --script structure.sc"
+    "run_tracked \"$fixture_limit\" \"$out/$n.out\" \"$n\" $runner \"$f\""))
 (define python-fixtures '("datum-processes.py" "q8-cli.py" "working-processes.py"))
 (define endings-listed
   '(("prints readings for a person and judges none: a wrong one is reported by nothing"
@@ -2020,6 +2036,19 @@
   (list-sort string<?
     (filter (lambda (w) (and (suffixed? w ".sc") (not (contains? w "$"))))
             (map program-of (filter (lambda (l) (starts-with? l "run_tracked ")) (map unindented (lines-of text)))))))
+;; -> the lines of TEXT that name run_tracked and are no comment lines, each
+;; without the spaces and tabs at its ends, in order
+(define (launch-lines text)
+  (define (blank? c) (memv c '(#\space #\tab)))
+  (define (trimmed l)
+    (let ((n (string-length l)))
+      (cond ((= n 0) l)
+            ((blank? (string-ref l 0)) (trimmed (substring l 1 n)))
+            ((blank? (string-ref l (- n 1))) (trimmed (substring l 0 (- n 1))))
+            (else l))))
+  (filter (lambda (l) (and (contains? l "run_tracked") (not (starts-with? l "#"))))
+          (map trimmed (lines-of text))))
+(define (launch-lines-pinned? text) (equal? (launch-lines text) pinned-launch-lines))
 ;; -> the files of DIR with EXT that the runner runs: one it launches by name,
 ;; or one of its loop's, which is no helper and no library of the tree (it
 ;; tests for one by the same line)
@@ -2054,6 +2083,9 @@
 (want "RS-E the .sc files the runner launches by their literal names, outside its loop, are the ones named here"
       launched-by-runner
       launched-fixtures)
+(want "RS-E the lines of run-fixtures.sh that name run_tracked, comment lines apart, are the ones written here, whole and in order"
+      (launch-lines (slurp "run-fixtures.sh"))
+      pinned-launch-lines)
 ;; ITS CONTROLS, small files it reads. A reading of the last LINE in place of
 ;; the last form would get four of them wrong: the string, the when, the exit
 ;; over several lines and the one with a comment after it.
@@ -2089,6 +2121,42 @@
       '((("expansion-branches.sc" "structure.sc") #t)
         (("expansion-branches.sc" "structure.sc" "third.sc") #f)
         (() #f) (() #f) (() #f)))
+(want "RS-Ec the launch lines, over made-up runner texts: whether each text's lines are the pinned ones, and the names read from two spellings the names are not read in"
+      (let* ((text-of (lambda (ls) (apply string-append (map (lambda (l) (string-append l "\n")) ls))))
+             (today (text-of pinned-launch-lines))
+             (and-line (lambda (l) (launch-lines-pinned? (string-append today l "\n"))))
+             (preflight (cadr pinned-launch-lines))
+             (with-preflight (lambda (l) (launch-lines-pinned? (text-of (cons* (car pinned-launch-lines) l (cddr pinned-launch-lines))))))
+             (continued (lambda (file) (launch-lines (string-append today "run_tracked 60 \"$out/x.out\" x \\\n  scheme --script " file "\n")))))
+        (list
+         (list 'indented-by-spaces (launch-lines-pinned? (text-of (map (lambda (l) (string-append "  " l "  ")) pinned-launch-lines))))
+         (list 'indented-by-a-tab (launch-lines-pinned? (text-of (map (lambda (l) (string-append "\t" l "\t")) pinned-launch-lines))))
+         (list 'added-quoted (and-line "  run_tracked 60 \"$out/x.out\" x scheme --script \"import-walk.sc\""))
+         (list 'added-after-a-tab (and-line "\trun_tracked 60 \"$out/x.out\" x scheme --script import-walk.sc"))
+         (list 'added-python3 (and-line "  run_tracked 60 \"$out/x.out\" x python3 paths.py"))
+         (list 'added-by-a-variable (and-line "  run_tracked 60 \"$out/x.out\" x scheme --script \"$p\""))
+         (list 'added-on-a-continued-line (and-line "  [ -f import-walk.sc ] && \\\n    run_tracked 60 \"$out/x.out\" x scheme --script import-walk.sc"))
+         (list 'added-a-second-time (and-line preflight))
+         (list 'limit-changed (with-preflight "run_tracked 180 \"$out/preflight.out\" preflight scheme --script expansion-branches.sc"))
+         (list 'removed (launch-lines-pinned? (text-of (cons (car pinned-launch-lines) (cddr pinned-launch-lines)))))
+         (list 'in-another-order (launch-lines-pinned? (text-of (reverse pinned-launch-lines))))
+         (list 'comment-after-spaces (and-line "  # run_tracked 60 \"$out/x.out\" x scheme --script import-walk.sc"))
+         (list 'comment-after-a-tab (and-line "\t# run_tracked 60 \"$out/x.out\" x scheme --script import-walk.sc"))
+         (list 'in-a-wrapper (and-line "launch() { run_tracked 60 \"$out/$1.out\" \"$1\" scheme --script \"$1.sc\"; }"))
+         (list 'in-a-comment-at-the-end (and-line "  n=0 # run_tracked counts from here"))
+         (list 'not-seen-without-it (and-line "  scheme --script import-walk.sc"))
+         (list 'not-seen-by-a-wrapper (and-line "  launch import-walk"))
+         (list 'not-seen-after-a-backslash (equal? (continued "import-walk.sc") (continued "own-verbs.sc")))
+         (list 'no-name-from-another-spelling
+               (launched-by-name "  run_tracked 60 x x scheme --script \"import-walk.sc\"\n\trun_tracked 60 x x scheme --script import-walk.sc\n"))))
+      '((indented-by-spaces #t) (indented-by-a-tab #t)
+        (added-quoted #f) (added-after-a-tab #f) (added-python3 #f) (added-by-a-variable #f)
+        (added-on-a-continued-line #f) (added-a-second-time #f)
+        (limit-changed #f) (removed #f) (in-another-order #f)
+        (comment-after-spaces #t) (comment-after-a-tab #t)
+        (in-a-wrapper #f) (in-a-comment-at-the-end #f)
+        (not-seen-without-it #t) (not-seen-by-a-wrapper #t) (not-seen-after-a-backslash #t)
+        (no-name-from-another-spelling ())))
 (define endings-dir (string-append root "/rs-e-endings"))
 (want "RS-Ec the list is read both ways, over a directory: a program with no ending that is not listed, a listed name that is gone and a listed program that has an ending are each named; a listed one with none is not"
       (begin
