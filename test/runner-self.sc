@@ -1953,11 +1953,15 @@
 ;; run_tracked after other text, in a function's body or in a comment at its
 ;; end, is read like any other.
 ;; WHAT THE PIN DOES NOT SEE: a program started on a line that does not name
-;; run_tracked, which is also a call of a function that wraps it and what
-;; follows a launch's backslash on the next line; and a launch in another
-;; file: the runner sources none, the one shell script it runs,
-;; row-baseline-check.sh, launches nothing, and what a fixture starts itself
-;; is not read.
+;; run_tracked. The runner starts one scheme program so today, its own probe:
+;; scheme --script on the .probe.ss it has just written, a sleep, which is no
+;; program of this directory, so no ending is read for it. A call of a
+;; function that wraps run_tracked is such a line too, and so is what follows
+;; a launch's backslash on the next line. NOR A LAUNCH IN ANOTHER FILE: the
+;; runner sources none; row-baseline-check.sh, which it runs with sh, starts
+;; no scheme and no python; launch.pl, which run_tracked runs, starts the
+;; command it is given, and ps for its census. What a fixture starts itself is
+;; not read.
 ;; THE PYTHON FIXTURES ARE OUTSIDE IT, since scheme's reader does not read
 ;; them; the ones the runner runs are pinned by name, so a new one is red
 ;; until it is added here with how it ends: datum-processes and
