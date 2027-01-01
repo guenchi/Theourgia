@@ -238,18 +238,29 @@ jobs:
           # here, loudly. A line that begins "NOT REMOVED" (a root of the run is
           # still there) is unexpected too: it has no refusal line, and it raises
           # the code to 5 from 0 only. An abort prints both, for one cause, and
-          # has two errors. A code that is not 0 in a log with neither line (a
-          # signal, a runner that died after its summary) is unexpected as well.
-          # No table of the codes is kept here. THE ROW BASELINE'S REFUSAL is one
-          # of these lines: under an explicit THEOURGIA_FIXTURE_LIMIT, as above,
-          # the runner does not call that check, and were it called, its own two
-          # lower-case lines would not be among the findings.
+          # has two errors.
+          # AND THE CODE, for a runner that ended after its summary without a word
+          # of its own (a signal, a kill, a shell error): a log with neither kind
+          # of line must have 0, and one with the not-green line must have 2, the
+          # runner's own code for it. That one code is known here, and no other,
+          # because the line cannot say that the runner ended after printing it.
+          # Were the runner to change it, every run with a red would be refused
+          # here, loudly.
+          # THE ROW BASELINE'S REFUSAL is one of these lines: under an explicit
+          # THEOURGIA_FIXTURE_LIMIT, as above, the runner does not call that check,
+          # and were it called, its own two lower-case lines would not be among the
+          # findings.
           # THE LOG IS READ AS TEXT, as by every reading of it here: were it to hold
           # a NUL, grep would answer any line looked for with its own, "Binary file
           # ... matches", which is not the exempt one: an error, not a pass.
-          grep -E '^(REFUSING: |NOT REMOVED)' suite.log | grep -v -E '^REFUSING: [0-9]+ fixture\(s\) not green$' | cut -c1-300 > refusals.txt
+          ng='^REFUSING: [0-9]+ fixture\(s\) not green$'
+          grep -E '^(REFUSING: |NOT REMOVED)' suite.log | grep -v -E "$ng" | cut -c1-300 > refusals.txt
           code=$(cat suite.rc 2>/dev/null)
-          [ "$code" = 0 ] || grep -q -E '^(REFUSING: |NOT REMOVED)' suite.log || echo "the runner ended with ${code:-no code} and printed no REFUSING line" > refusals.txt
+          if grep -q -E "$ng" suite.log; then
+            [ "$code" = 2 ] || echo "the runner refused for fixtures not green and ended with ${code:-no code}, not 2" >> refusals.txt
+          elif ! grep -q -E '^(REFUSING: |NOT REMOVED)' suite.log; then
+            [ "$code" = 0 ] || echo "the runner ended with ${code:-no code} and printed no REFUSING line" >> refusals.txt
+          fi
           # THE RUNNER'S FINDINGS, once, on the first of them: the lines that say
           # what was left, where it stopped, which fixtures. A SHAPE, NOT A LIST:
           # the runner begins a finding with two capitals and a reading in lower
