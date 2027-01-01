@@ -41,7 +41,7 @@
           actor-plan-event actor-after request-actor?
           make-evidence ev-event ev-actor ev-deps ev-payload ev-placement
           ev-delivered? ev-marks ev-marked?
-          comparison-set executed-member-set historical-set membership
+          comparison-set executed-member-set historical-set membership request-records
           duplicate-slots plan-conflicts present-indices prefix?
           request-decision identity-gates/full plan? store-supplied-fields
           make-judgement judgement-copy judgement-arrive! judgement-run! judgement-finals
@@ -210,16 +210,21 @@
                       evidence)))
       (if plan (length (list-ref (ev-payload plan) 4)) fallback)))
 
+  ;; A RESOLUTION IS A RECORD ABOUT THIS IDENTITY, NOT A RECORD
+  ;; OF IT. Its actor is the operator who wrote it, with their
+  ;; own cursor and their own request -- so leaving it among the
+  ;; evidence would make rule 3 compare the operator's actor
+  ;; against this request's and answer `req-mismatch` for every
+  ;; identity anyone has ever resolved.
+  ;; -> the evidence that is the request's own records. Exported for the
+  ;; store, which walks the chains of exactly these records' writers.
+  (define (request-records evidence)
+    (filter (lambda (e) (not (resolution? (ev-payload e)))) evidence))
+
   (define (request-decision identity fingerprint who after evidence intervals given-size successors)
     (let* ((plan-size (declared-size evidence given-size))
            (resolved (resolution-state evidence plan-size (quote all)))
-           ;; A RESOLUTION IS A RECORD ABOUT THIS IDENTITY, NOT A RECORD
-           ;; OF IT. Its actor is the operator who wrote it, with their
-           ;; own cursor and their own request -- so leaving it among the
-           ;; evidence would make rule 3 compare the operator's actor
-           ;; against this request's and answer `req-mismatch` for every
-           ;; identity anyone has ever resolved.
-           (records (filter (lambda (e) (not (resolution? (ev-payload e)))) evidence))
+           (records (request-records evidence))
            (all (historical-set records)))
       (cond
         ;; 0. WHAT AN OPERATOR HAS DETERMINED, ABOVE EVERYTHING. A
@@ -252,7 +257,14 @@
               (not (equal? (present-indices records)
                            (let loop ((i 0) (out (quote ())))
                              (if (= i plan-size) (reverse out) (loop (+ i 1) (cons i out)))))))
-         (let ((present (present-indices records)))
+         ;; ANCHOR: the last record this execution left, the event of the
+         ;; highest present index or the plan's own when none is present; #f
+         ;; when neither can be found. Computed here once: the range test
+         ;; below measures from it, and the verdict carries it to the store,
+         ;; which writes the missing members only where it leads.
+         (let* ((present (present-indices records))
+                (anchor (or (last-present-event records present)
+                            (plan-record-event records))))
            (cond
              ((not (prefix? present))
               (list (quote unknown) (list (quote plan-order) present)))
@@ -265,7 +277,7 @@
              ;; or after the plan itself when none is present.
              ;; A settled answer is returned as it stands; everything
              ;; else this rule finds is an uncertainty.
-             ((missing-sub-problem evidence records present plan-size intervals successors)
+             ((missing-sub-problem evidence anchor present plan-size intervals successors)
               => (lambda (why)
                    (if (eq? (car why) (quote settled))
                        (cdr why)
@@ -295,11 +307,14 @@
                     ;; commit that completes the plan subtracts exactly
                     ;; these from what it calls behind (working.sc
                     ;; behind-clauses; commit-behind CB-4, CB-6).
+                    ;; AND LAST THE ANCHOR, for the gate a completion passes
+                    ;; before it writes (store.sc, completion-unreachable).
                     (list (quote complete) present (ev-event plan)
                           (list-ref (ev-payload plan) 4)
                           (and (= 6 (length (ev-payload plan)))
                                (list-ref (ev-payload plan) 5))
-                          (map ev-event records))
+                          (map ev-event records)
+                          anchor)
                     (list (quote complete) present)))))))
         ;; 5. SEEN AND WHOLE -- and "whole" has to be checked, not
         ;; inferred from the absence of a plan. A request with no plan is
@@ -386,7 +401,7 @@
   ;; The cursor a missing sub-operation would have been written against:
   ;; the event of the highest present index, or the plan's own event when
   ;; nothing is present. Sequence numbers are never compared across
-  ;; writers here -- the records of one execution are one writer's, and
+  ;; writers here -- the records of one execution are one chain's, and
   ;; the index order is what puts them in order.
   (define (last-present-event records present)
     (let loop ((i (- (length present) 1)))
@@ -427,38 +442,37 @@
   ;; has nothing to measure from -- and answering `complete` on the
   ;; strength of having nothing to measure is the failure this whole rule
   ;; exists to prevent.
-  (define (missing-sub-problem evidence records present plan-size intervals successors)
-    (let ((cursor (or (last-present-event records present)
-                      (plan-record-event records))))
-      (if (not cursor)
-          (list (quote no-cursor))
-          (let loop ((i 0))
-            (cond
-              ((= i plan-size) #f)
-              ((memv i present) (loop (+ i 1)))
-              (else
-               (let ((r (resolution-state evidence plan-size i)))
-                 (cond
-                   ;; AN OPERATOR WHO CONFIRMED THAT THIS SUB-OPERATION
-                   ;; RAN HAS SAID THE ONE THING COMPLETION CANNOT ACT
-                   ;; ON. Writing it again would be a second execution,
-                   ;; and skipping it is not available either: the
-                   ;; confirmation carries no event id and no bindings,
-                   ;; so there is nothing to put in its place.
-                   ;;
-                   ;; IT IS A SETTLED ANSWER, NOT AN UNCERTAINTY. Nothing
-                   ;; further will make this request executable, so the
-                   ;; client is told the same thing a request-level
-                   ;; confirmation tells it -- it ran, and the result is
-                   ;; not recoverable -- with the sub-operation named.
-                   ((eq? (car r) (quote executed))
-                    (list (quote settled) (quote resolved-executed)
-                          (list (quote sub) i) (list (quote event) (list-ref r 3))))
-                   ((eq? (car r) (quote incomparable))
-                    (cons (quote resolve-incomparable) (cdr r)))
-                   ((overlapping-interval cursor (exempt intervals r i) successors)
-                    => (lambda (clash) (list (quote range-overlaps) clash)))
-                   (else (loop (+ i 1)))))))))))
+  ;; ANCHOR is that event, or #f; rule 4 computes it.
+  (define (missing-sub-problem evidence anchor present plan-size intervals successors)
+    (if (not anchor)
+        (list (quote no-cursor))
+        (let loop ((i 0))
+          (cond
+            ((= i plan-size) #f)
+            ((memv i present) (loop (+ i 1)))
+            (else
+             (let ((r (resolution-state evidence plan-size i)))
+               (cond
+                 ;; AN OPERATOR WHO CONFIRMED THAT THIS SUB-OPERATION
+                 ;; RAN HAS SAID THE ONE THING COMPLETION CANNOT ACT
+                 ;; ON. Writing it again would be a second execution,
+                 ;; and skipping it is not available either: the
+                 ;; confirmation carries no event id and no bindings,
+                 ;; so there is nothing to put in its place.
+                 ;;
+                 ;; IT IS A SETTLED ANSWER, NOT AN UNCERTAINTY. Nothing
+                 ;; further will make this request executable, so the
+                 ;; client is told the same thing a request-level
+                 ;; confirmation tells it -- it ran, and the result is
+                 ;; not recoverable -- with the sub-operation named.
+                 ((eq? (car r) (quote executed))
+                  (list (quote settled) (quote resolved-executed)
+                        (list (quote sub) i) (list (quote event) (list-ref r 3))))
+                 ((eq? (car r) (quote incomparable))
+                  (cons (quote resolve-incomparable) (cdr r)))
+                 ((overlapping-interval anchor (exempt intervals r i) successors)
+                  => (lambda (clash) (list (quote range-overlaps) clash)))
+                 (else (loop (+ i 1))))))))))
 
   ;; ---- resolutions and the fence --------------------------------------------
 

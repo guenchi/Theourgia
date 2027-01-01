@@ -36,7 +36,7 @@
           store-check store-position store-adopt! store-search search-state field-strings store-search-report search-state-report search-hit-limit store-grep grep-state-report store-refs store-log store-tags parse-cut store-diff store-state-at-cut store-conflicts store-evidence
           library-locator located-library-name file-header
           derived-tables? search-keyword-hook
-          make-write-request write-request? request-actors store-successors store-intervals
+          make-write-request write-request? request-actors store-successors record-successors store-intervals
           request-verdict request-verdict/provided failure-text gitignore-kind gitignore-refusal gitignore-merge)
   (import (rnrs base) (rnrs control) (rnrs lists) (rnrs sorting)
           (rnrs exceptions) (rnrs conditions) (rnrs io ports) (rnrs files)
@@ -3505,6 +3505,30 @@
               (list (reverse out) (list 'retirement-cycle next)))
              (else (loop next (cons next out) (cons next seen)))))))))
 
+  ;; THE WRITERS A REQUEST'S MISSING RECORDS MAY STAND ON, for the range
+  ;; test: FROM-CURSOR, the successors of the cursor's writer CURSOR-WRITER,
+  ;; and after them, without repeats, those of every writer a record of the
+  ;; request stands on. A completion is written along the chain of the
+  ;; request's last record, and that chain need not be the cursor's; a
+  ;; stretch on a writer that is not in this list is a stretch nobody tests.
+  ;;
+  ;; A PROBLEM ON A RECORD'S WRITER'S CHAIN IS DROPPED HERE, and the writers
+  ;; read before it are kept. Most verdicts ask no range test and do not
+  ;; depend on it; the one that leads to a write is asked again, on the
+  ;; chain it is written along (completion-unreachable).
+  ;;
+  ;; A writer already in the list is not walked: what follows it is there.
+  (define (record-successors store cursor-writer from-cursor evidence)
+    (let loop ((es (request-records evidence)) (out from-cursor))
+      (if (null? es)
+          out
+          (let ((w (car (ev-event (car es)))))
+            (loop (cdr es)
+                  (if (or (string=? w cursor-writer) (member w out))
+                      out
+                      (append out (filter (lambda (x) (not (member x out)))
+                                          (car (store-successors store w))))))))))
+
   (define (retirement-unreadable? store w)
     (let ((r (retired-of store w)))
       (and (pair? r) (eq? (car r) 'malformed))))
@@ -3628,13 +3652,14 @@
                                           (if (pair? marks) (car marks) '())))
                         fingerprint after (car loaded) (validated-end/provided provider store) (car successors))))
         (else
-         (request-decision identity fingerprint (write-request-who req) after
-                           (fork-witnessed provider delivered
-                             (evidence-for store identity delivered
-                                           (if (pair? marks) (car marks) '())))
-                           (car loaded)
-                           (and (> (length marks) 1) (eq? (cadr marks) 'plan) plan-size)
-                           (car successors)))))))
+         (let ((evidence (fork-witnessed provider delivered
+                           (evidence-for store identity delivered
+                                         (if (pair? marks) (car marks) '())))))
+           (request-decision identity fingerprint (write-request-who req) after
+                             evidence
+                             (car loaded)
+                             (and (> (length marks) 1) (eq? (cadr marks) 'plan) plan-size)
+                             (record-successors store (car after) (car successors) evidence))))))))
 
   ;; RESERVING MORE THAN THE REQUEST USES IS ORDINARY, AND IT COST A
   ;; FORMAT CHANGE TO MAKE IT SO. While the registry held one number,
@@ -4272,11 +4297,15 @@
                             (request-answer s store verdict)))
                     (commit-then s
                       (lambda ()
-                        (let ((bad (and (not (and verdict (eq? (car verdict) 'complete)))
-                                        (or (timed 'premises (and preflight (preflight state)))
-                                            (timed 'datum-src (datum-src-refusal state intents))
-                                            (begin (announce-count! s intents)
-                                                   (timed 'cursor (and req (cursor-unreachable store s req))))))))
+                        ;; A COMPLETION IS ASKED ONE THING, where it would be
+                        ;; written; why it is not asked the premises is said in
+                        ;; the branch below.
+                        (let ((bad (if (and verdict (eq? (car verdict) 'complete))
+                                       (timed 'cursor (completion-unreachable store s verdict))
+                                       (or (timed 'premises (and preflight (preflight state)))
+                                           (timed 'datum-src (datum-src-refusal state intents))
+                                           (begin (announce-count! s intents)
+                                                  (timed 'cursor (and req (cursor-unreachable store s req))))))))
                           ;; THE WRITING BRANCH, as one procedure of the reduction and
                           ;; the session it writes through. It runs once for real;
                           ;; when a rule or a typed declaration is live it runs first
@@ -4361,19 +4390,44 @@
   ;; position is reachable. Sequence numbers are never compared across
   ;; writers.
   (define (cursor-unreachable store s req)
+    (position-unreachable store s (write-request-after req) '()))
+
+  ;; AND A COMPLETION FOLLOWS THE REQUEST'S LAST RECORD. The records of one
+  ;; execution stand on one chain of writers: the first follows the cursor,
+  ;; each later one the record before it. A store can hold the plan of a
+  ;; request another store was carrying out -- a writer directory copied in
+  ;; -- and its own writer is then no continuation of that execution. If it
+  ;; wrote the missing member, each store's member would be valid alone, and
+  ;; where the two histories met neither would be applied.
+  ;;
+  ;; MEASURED FROM THE ANCHOR, the verdict's last element, and not from the
+  ;; cursor or the plan: the cursor's writer may lead here while the plan's
+  ;; does not, and a member may stand on a writer that took the plan's over.
+  ;;
+  ;; The two further clauses say what a fresh refusal cannot: the plan is in
+  ;; this store's history, with these members present.
+  (define (completion-unreachable store s verdict)
+    (position-unreachable store s (list-ref verdict 6)
+                          (list (list 'plan (caddr verdict)) (list 'present (cadr verdict)))))
+
+  ;; -> #f when the session's position is strictly above EVENT on EVENT's own
+  ;; writer, or on a writer that succeeded it; #f too for a session with no
+  ;; view, whose write answers that itself; otherwise the refusal, with
+  ;; CLAUSES last.
+  (define (position-unreachable store s event clauses)
     (let* ((v (session-view s))
-           (after (write-request-after req))
            (writer (and v (view-writer v)))
            (seq (and v (view-expect-seq v)))
-           (chain (store-successors store (car after))))
+           (chain (store-successors store (car event))))
       (cond
         ((not v) #f)
         ((cadr chain) (list 'error 'unknown (cadr chain)))
-        ((and (string=? writer (car after)) (> seq (cdr after))) #f)
+        ((and (string=? writer (car event)) (> seq (cdr event))) #f)
         ((member writer (car chain)) #f)
         (else
-         (list 'error 'cursor-unreachable
-               (list 'after after) (list 'writing (cons writer seq)))))))
+         (append (list 'error 'cursor-unreachable
+                       (list 'after event) (list 'writing (cons writer seq)))
+                 clauses)))))
 
   ;; `sub` IS `single` FOR A REQUEST OF ONE, THE INDEX FOR A PLAN'S
   ;; sub-operation, and `plan` for the plan record itself; `plan-event`

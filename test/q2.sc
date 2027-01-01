@@ -219,8 +219,13 @@
 ;; The sixth is the events of every record of the request already written,
 ;; the plan's and its members' (a commit completing the plan subtracts them
 ;; from behind): MEMBERS names the members' seqs, in the evidence's order.
+;; The last is the event the missing members follow: the highest present
+;; member's, or the plan's with none present. MEMBERS begins with the
+;; present ones, in index order.
 (define (completed present entries . members)
-  (list 'complete present PLAN entries #f (cons PLAN (map (lambda (s) (cons "w3kxxxxx" s)) members))))
+  (let ((events (map (lambda (s) (cons "w3kxxxxx" s)) members)))
+    (list 'complete present PLAN entries #f (cons PLAN events)
+          (if (null? present) PLAN (list-ref events (- (length present) 1))))))
 (define three (append two (list (cons 2 '(set "d" "t" "z")))))
 
 (printf "== U1: no evidence at all is the only time a range is asked ==\n")

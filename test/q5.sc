@@ -116,8 +116,13 @@
 ;; The sixth is the events of every record of the request already written,
 ;; the plan's and its members' (a commit completing the plan subtracts them
 ;; from behind): MEMBERS names the members' seqs, in the evidence's order.
+;; The last is the event the missing members follow: the highest present
+;; member's, or the plan's with none present. MEMBERS begins with the
+;; present ones, in index order.
 (define (completed present entries . members)
-  (list 'complete present PLAN entries #f (cons PLAN (map (lambda (s) (cons W s)) members))))
+  (let ((events (map (lambda (s) (cons W s)) members)))
+    (list 'complete present PLAN entries #f (cons PLAN events)
+          (if (null? present) PLAN (list-ref events (- (length present) 1))))))
 (define three (append two (list (cons 2 '(set "d" "t" "z")))))
 
 ;; A resolution as the design writes it. The operator's record sits in
@@ -436,6 +441,19 @@
 (want "TWIN: the same plan with the stretch ending below its own event"
       (decide (list (plan-ev two)) 2 (list (list W 2 13)))
       (completed '() two))
+;; THE VERDICT CARRIES THE EVENT THE TEST WAS ASKED FROM, last: the store
+;; writes the missing members only where that event leads. A stretch whose top
+;; is that event is clear and one position more is not, which is how these rows
+;; read where the test was asked from.
+(want "the verdict's last element is the event the range test measured from, the members standing in the evidence out of order"
+      (let* ((es (list (ev 16 1 '(set "c" "t" "y")) (ev 14 0 '(set "b" "t" "x")) (plan-ev three)))
+             (clear (decide es 3 (list (list W 2 16)))))
+        (list (car clear) (cadr clear) (list-ref clear 6) (length clear) (decide es 3 (list (list W 2 17)))))
+      (list 'complete '(0 1) (cons W 16) 7 (list 'unknown (list 'range-overlaps (list W 2 17)))))
+(want "and with no member present it is the plan's own event"
+      (let ((clear (decide (list (plan-ev two)) 2 (list (list W 2 (cdr PLAN))))) (over (list W 2 (+ 1 (cdr PLAN)))))
+        (list (car clear) (cadr clear) (list-ref clear 6) (length clear) (decide (list (plan-ev two)) 2 (list over))))
+      (list 'complete '() PLAN 7 (list 'unknown (list 'range-overlaps (list W 2 (+ 1 (cdr PLAN)))))))
 
 ;; AND AN ANCHOR THAT CANNOT BE RECOVERED IS NOT "NO OVERLAP". Here the
 ;; plan is declared by the request and the only record present is a

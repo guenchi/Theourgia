@@ -4345,6 +4345,7 @@ abbreviated as `...`. An RPC `batch` answer is wrapped once more, as
 | `(ok ... (replay #t) (event (<writer> . <seq>)))` | this exact request has already run. No new record was appended. The event names the record the store is standing behind. |
 | `(error req-mismatch ...)` | that id already names a **different** request. No record was appended. |
 | `(error cursor-unreachable (after (<writer> . <seq>)) (writing ...))` | the cursor names a position the record could not have been written at, so the store cannot reason about where the request would have landed. |
+| `(error cursor-unreachable (after ...) (writing ...) (plan (<writer> . <seq>)) (present (<i> ...)))` | the request's plan is in this store's history, unfinished, with the members in `present`. A request whose plan is in a store's history is finished only by a store whose writer continues the writer its last record stands on, which is `after` here; another store answers this. This store appended nothing for this attempt; the answer does not say that the request has not been finished elsewhere. |
 | `(error resolved-executed ...)` | an operator has recorded a determination for this request, and it says the work was done. |
 | `(error unknown <why>)` | the store cannot tell whether the request ran. It never guesses. |
 | `(error partial (applied <k>) (next <k>) (present (<i> ...)))` | a tracked batch, sent again: its first `k` items are on disk and the rest is not in the store's history; see [`batch`](#batch). No record was appended. |
