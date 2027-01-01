@@ -228,6 +228,41 @@ jobs:
           # other not-green fixture, or a known one with another hard line,
           # is the tree's. Known rows are judged on the development machine.
           unexpected=0; : > verdict.txt; : > errors.txt; : > known.txt
+          # THE RUNNER'S OWN REFUSALS, before any fixture, so that the nine errors
+          # shown below hold them. The runner says each refusal on a line that
+          # begins "REFUSING: " and exits with the first one's code, so beside a
+          # known red the code is that of "N fixture(s) not green" and hides the
+          # others: THE LINES ARE READ, NOT THE CODE. That one line adds nothing,
+          # its fixtures are judged one by one below; every other is unexpected.
+          # Were the runner to reword it, every run with a red would be refused
+          # here, loudly. A line that begins "NOT REMOVED" (a root of the run is
+          # still there) is unexpected too: it has no refusal line, and it raises
+          # the code to 5 from 0 only. An abort prints both, for one cause, and
+          # has two errors. A code that is not 0 in a log with neither line (a
+          # signal, a runner that died after its summary) is unexpected as well.
+          # No table of the codes is kept here. THE ROW BASELINE'S REFUSAL is one
+          # of these lines: under an explicit THEOURGIA_FIXTURE_LIMIT, as above,
+          # the runner does not call that check, and were it called, its own two
+          # lower-case lines would not be among the findings.
+          grep -E '^(REFUSING: |NOT REMOVED)' suite.log | grep -v -E '^REFUSING: [0-9]+ fixture\(s\) not green$' | cut -c1-300 > refusals.txt
+          code=$(cat suite.rc 2>/dev/null)
+          [ "$code" = 0 ] || grep -q -E '^(REFUSING: |NOT REMOVED)' suite.log || echo "the runner ended with ${code:-no code} and printed no REFUSING line" > refusals.txt
+          # THE RUNNER'S FINDINGS, once, on the first of them: the lines that say
+          # what was left, where it stopped, which fixtures. A SHAPE, NOT A LIST:
+          # the runner begins a finding with two capitals and a reading in lower
+          # case; its RED, REFUSING and NOTE lines are left out. No finding is
+          # paired with a refusal. So a finding that explains a red fixture
+          # (WITNESS UNREAD) is carried too, and one the runner printed in lower
+          # case would not be; the refusal is an error either way. What the runner
+          # echoes of a fixture's output is indented, and is not taken. Each is
+          # cut to 300 characters, and past 1200 together their middle is cut.
+          found=$(LC_ALL=C grep -E '^[A-Z][A-Z]' suite.log | grep -v -E '^(RED |REFUSING|NOTE)' | cut -c1-300 | awk '{ printf "%s%s", (NR > 1 ? "; " : ""), $0 }')
+          [ -z "$found" ] || found="; the runner's findings: $(keep_ends "$found")"
+          while IFS= read -r line; do
+            printf 'UNEXPECTED runner: %s\n' "$line" >> verdict.txt; unexpected=$((unexpected+1))
+            printf 'runner\t%s\n' "$line$found" >> errors.txt
+            found=""
+          done < refusals.txt
           for fx in $(grep '^RED ' suite.log | awk '{print $2}'); do
             pat=$(awk -F'\t' -v f="$fx" '$1==f {print $2}' harness/known-red.txt)
             hard=$(grep -E '^FAIL|MISMATCH|Exception' "out/$fx.out" || true)
@@ -272,25 +307,18 @@ jobs:
               printf '%s\t%s\n' "$fx" "known red: $n hard line(s), all in its class" >> known.txt
             fi
           done
-          # A ROW COUNT THE TABLE DOES NOT RECORD, for a fixture not known red,
-          # refuses the run; the verdict says it, or it would be the one refusal
-          # nobody reads.
-          if grep -q '^row baseline, rows:' suite.log; then
-            echo "UNEXPECTED $(grep '^row baseline, rows:' suite.log | cut -c1-300)" >> verdict.txt; unexpected=$((unexpected+1))
-            printf '%s\t%s\n' "row-baseline" "$(grep -m1 '^row baseline, rows:' suite.log | cut -c1-300)" >> errors.txt
-          fi
           echo "fixtures not green: $(grep -c '^RED ' suite.log); unexpected: $unexpected" >> verdict.txt
           # VOID ROWS ARE NOT GREEN ROWS: the runner's count, named by fixture.
           grep '^void rows:' suite.log >> verdict.txt || echo "void rows: no line (the runner of this tree does not count them)" >> verdict.txt
           cat verdict.txt
           # THE ANNOTATIONS: what a reader needs from the verdict, readable
           # without the log or the artifact. An ERROR per unexpected fixture (and
-          # per refused row count), a NOTICE per known-red fixture that was red,
+          # per refusal of the runner), a NOTICE per known-red fixture that was red,
           # and ONE NOTICE with the counts. A fixture's name is the runner's own
           # RED line's, never a path a fixture printed. GitHub shows at most ten
           # annotations of a level per step: past nine, the tenth names the rest.
           void=$(grep -m1 '^void rows:' suite.log || echo "void rows: no line")
-          echo "::notice::$(esc "suite counts: $(grep -m1 'fixtures run:' suite.log); fixtures not green: $(grep -c '^RED ' suite.log); unexpected: $unexpected; $void; suite rc $(cat suite.rc); $started to $ended")"
+          echo "::notice::$(esc "suite counts: $(grep -m1 'fixtures run:' suite.log); fixtures not green: $(grep -c '^RED ' suite.log); unexpected: $unexpected; refusals besides not green: $(wc -l < refusals.txt | tr -d ' ')$(cut -c1-100 refusals.txt | awk '{ printf "%s%s", (NR > 1 ? " | " : " ("), $0 } END { if (NR) printf ")" }'); $void; suite rc $(cat suite.rc); $started to $ended")"
           # THE LINE IS READ WHOLE and split at its first tab: read with the tab in
           # IFS would trim one that ends the message, the end of a hard line.
           tab=$(printf '\t')
