@@ -230,10 +230,13 @@ jobs:
           unexpected=0; : > verdict.txt; : > errors.txt; : > known.txt
           # THE RUNNER'S OWN REFUSALS, before any fixture, so that the nine errors
           # shown below hold them. The runner says each refusal on a line that
-          # begins "REFUSING: " and exits with the first one's code, so beside a
-          # known red the code is that of "N fixture(s) not green" and hides the
-          # others: THE LINES ARE READ, NOT THE CODE. That one line adds nothing,
-          # its fixtures are judged one by one below; every other is unexpected.
+          # begins "REFUSING: ", and its last block exits with the first one's
+          # code, so beside a known red the code is that of "N fixture(s) not
+          # green" and hides the others: THE LINES ARE READ, NOT THE CODE. (An
+          # early refusal after the summary prints its own line, can add the one
+          # for what was left behind and exit with that one's code, and never
+          # prints the not-green line.) The not-green line adds nothing, its
+          # fixtures are judged one by one below; every other is unexpected.
           # Were the runner to reword it, every run with a red would be refused
           # here, loudly. A line that begins "NOT REMOVED" (a root of the run is
           # still there) is unexpected too: it has no refusal line, and it raises
