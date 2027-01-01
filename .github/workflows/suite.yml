@@ -149,6 +149,7 @@ jobs:
           git -C lib/igropyr rev-parse HEAD
           rm -rf lib/theourgia/.git lib/igropyr/.git lib/theourgia/.github
           echo "so files: $(find lib -name '*.so' | wc -l)"
+          echo "the locale the annotations are cut under, en_US.UTF-8: $(locale -a | grep -c '^en_US\.UTF-8$') here; the step's own: LC_ALL=${LC_ALL:-unset} LANG=${LANG:-unset}"
       - name: the whole suite
         run: |
           set +e
@@ -203,6 +204,22 @@ jobs:
           # all in awk (BSD sed reads no \r); a `::` inside the message is data,
           # read only at a line's start.
           esc() { printf '%s' "$1" | awk 'BEGIN { ORS = "" } { gsub("%", "%25"); gsub("\r", "%0D"); if (NR > 1) printf "%%0A"; print }'; }
+          # A HARD LINE IN AN ANNOTATION KEEPS ITS END. A row's FAIL line is its
+          # title, then its answer, then what was wanted, so a line cut at its
+          # start alone can lose the answer. At most 1200 characters: whole;
+          # longer: its first 300, the mark ` [...] `, and its last 800.
+          # CHARACTERS, WHATEVER THE STEP'S LOCALE IS: it sets en_US.UTF-8 for its
+          # own length and substrings, in a subshell, so none is split and the
+          # caller's locale is untouched. (The step "what this run is on" prints
+          # whether that locale exists. Were it missing, bash would keep the
+          # caller's: under C the cuts would count bytes and could split one.)
+          # IT CARRIES TEXT: for an output that holds a NUL, grep answers with its
+          # own line, "Binary file ... matches", and that is what is carried.
+          keep_ends() (
+            LC_ALL=en_US.UTF-8; s=$1; n=${#s}
+            if [ "$n" -le 1200 ]; then printf '%s' "$s"
+            else printf '%s [...] %s' "${s:0:300}" "${s:$((n - 800))}"; fi
+          )
           grep -q 'fixtures run:' suite.log || {
             echo "::error::$(esc "the suite printed no summary: it did not run to its end (suite rc $(cat suite.rc), $started to $ended)")"
             echo "the suite printed no summary: it did not run to its end"; exit 1; }
@@ -211,6 +228,58 @@ jobs:
           # other not-green fixture, or a known one with another hard line,
           # is the tree's. Known rows are judged on the development machine.
           unexpected=0; : > verdict.txt; : > errors.txt; : > known.txt
+          # THE RUNNER'S OWN REFUSALS, before any fixture, so that the nine errors
+          # shown below hold them. The runner says each refusal on a line that
+          # begins "REFUSING: ", and its last block exits with the first one's
+          # code, so beside a known red the code is that of "N fixture(s) not
+          # green" and hides the others: THE LINES ARE READ, NOT THE CODE. (An
+          # early refusal after the summary prints its own line, can add the one
+          # for what was left behind and exit with that one's code, and never
+          # prints the not-green line.) The not-green line adds nothing, its
+          # fixtures are judged one by one below; every other is unexpected.
+          # Were the runner to reword it, every run with a red would be refused
+          # here, loudly. A line that begins "NOT REMOVED" (a root of the run is
+          # still there) is unexpected too: it has no refusal line, and it raises
+          # the code to 5 from 0 only. An abort prints both, for one cause, and
+          # has two errors.
+          # AND THE CODE, for a runner that ended after its summary without a word
+          # of its own (a signal, a kill, a shell error): a log with neither kind
+          # of line must have 0, and one with the not-green line must have 2, the
+          # runner's own code for it. That one code is known here, and no other,
+          # because the line cannot say that the runner ended after printing it.
+          # Were the runner to change it, every run with a red would be refused
+          # here, loudly.
+          # THE ROW BASELINE'S REFUSAL is one of these lines: under an explicit
+          # THEOURGIA_FIXTURE_LIMIT, as above, the runner does not call that check,
+          # and were it called, its own two lower-case lines would not be among the
+          # findings.
+          # THE LOG IS READ AS TEXT, as by every reading of it here: were it to hold
+          # a NUL, grep would answer any line looked for with its own, "Binary file
+          # ... matches", which is not the exempt one: an error, not a pass.
+          ng='^REFUSING: [0-9]+ fixture\(s\) not green$'
+          grep -E '^(REFUSING: |NOT REMOVED)' suite.log | grep -v -E "$ng" | cut -c1-300 > refusals.txt
+          code=$(cat suite.rc 2>/dev/null)
+          if grep -q -E "$ng" suite.log; then
+            [ "$code" = 2 ] || echo "the runner refused for fixtures not green and ended with ${code:-no code}, not 2" >> refusals.txt
+          elif ! grep -q -E '^(REFUSING: |NOT REMOVED)' suite.log; then
+            [ "$code" = 0 ] || echo "the runner ended with ${code:-no code} and printed no REFUSING line" >> refusals.txt
+          fi
+          # THE RUNNER'S FINDINGS, once, on the first of them: the lines that say
+          # what was left, where it stopped, which fixtures. A SHAPE, NOT A LIST:
+          # the runner begins a finding with two capitals and a reading in lower
+          # case; its RED, REFUSING and NOTE lines are left out. No finding is
+          # paired with a refusal. So a finding that explains a red fixture
+          # (WITNESS UNREAD) is carried too, and one the runner printed in lower
+          # case would not be; the refusal is an error either way. What the runner
+          # echoes of a fixture's output is indented, and is not taken. Each is
+          # cut to 300 characters, and past 1200 together their middle is cut.
+          found=$(LC_ALL=C grep -E '^[A-Z][A-Z]' suite.log | grep -v -E '^(RED |REFUSING|NOTE)' | cut -c1-300 | awk '{ printf "%s%s", (NR > 1 ? "; " : ""), $0 }')
+          [ -z "$found" ] || found="; the runner's findings: $(keep_ends "$found")"
+          while IFS= read -r line; do
+            printf 'UNEXPECTED runner: %s\n' "$line" >> verdict.txt; unexpected=$((unexpected+1))
+            printf 'runner\t%s\n' "$line$found" >> errors.txt
+            found=""
+          done < refusals.txt
           for fx in $(grep '^RED ' suite.log | awk '{print $2}'); do
             pat=$(awk -F'\t' -v f="$fx" '$1==f {print $2}' harness/known-red.txt)
             hard=$(grep -E '^FAIL|MISMATCH|Exception' "out/$fx.out" || true)
@@ -241,48 +310,44 @@ jobs:
             if [ -z "$pat" ]; then
               echo "UNEXPECTED $fx: not in known-red.txt; alone it answered rc $(cat "rerun/$fx.rc" 2>/dev/null || echo ?)" >> verdict.txt
               printf '%s\n' "$hard" | cut -c1-200 >> verdict.txt; unexpected=$((unexpected+1))
-              printf '%s\t%s\n' "$fx" "$red; not in known-red.txt; $alone; first hard line: $(printf '%s\n' "$hard" | head -1 | cut -c1-200)$said" >> errors.txt
+              printf '%s\t%s\n' "$fx" "$red; not in known-red.txt; $alone; first hard line: $(keep_ends "$(printf '%s\n' "$hard" | head -1)")$said" >> errors.txt
             elif [ -z "$hard" ]; then
               echo "UNEXPECTED $fx: red with no hard line (rc, sentinel, counters or witness)" >> verdict.txt; unexpected=$((unexpected+1))
               printf '%s\t%s\n' "$fx" "$red; red with no hard line (rc, sentinel, counters or witness); $alone$said" >> errors.txt
             elif printf '%s\n' "$hard" | grep -v -E "$pat" > /dev/null; then
               echo "UNEXPECTED $fx: a hard line outside its known class:" >> verdict.txt
               printf '%s\n' "$hard" | grep -v -E "$pat" | cut -c1-200 >> verdict.txt; unexpected=$((unexpected+1))
-              printf '%s\t%s\n' "$fx" "$red; a hard line outside its known class; $alone; first such line: $(printf '%s\n' "$hard" | grep -v -E "$pat" | head -1 | cut -c1-200)$said" >> errors.txt
+              printf '%s\t%s\n' "$fx" "$red; a hard line outside its known class; $alone; first such line: $(keep_ends "$(printf '%s\n' "$hard" | grep -v -E "$pat" | head -1)")$said" >> errors.txt
             else
               n=$(printf '%s\n' "$hard" | wc -l | tr -d ' ')
               echo "known $fx: $n hard line(s), all in its class; judge it on the development machine" >> verdict.txt
               printf '%s\t%s\n' "$fx" "known red: $n hard line(s), all in its class" >> known.txt
             fi
           done
-          # A ROW COUNT THE TABLE DOES NOT RECORD, for a fixture not known red,
-          # refuses the run; the verdict says it, or it would be the one refusal
-          # nobody reads.
-          if grep -q '^row baseline, rows:' suite.log; then
-            echo "UNEXPECTED $(grep '^row baseline, rows:' suite.log | cut -c1-300)" >> verdict.txt; unexpected=$((unexpected+1))
-            printf '%s\t%s\n' "row-baseline" "$(grep -m1 '^row baseline, rows:' suite.log | cut -c1-300)" >> errors.txt
-          fi
           echo "fixtures not green: $(grep -c '^RED ' suite.log); unexpected: $unexpected" >> verdict.txt
           # VOID ROWS ARE NOT GREEN ROWS: the runner's count, named by fixture.
           grep '^void rows:' suite.log >> verdict.txt || echo "void rows: no line (the runner of this tree does not count them)" >> verdict.txt
           cat verdict.txt
           # THE ANNOTATIONS: what a reader needs from the verdict, readable
           # without the log or the artifact. An ERROR per unexpected fixture (and
-          # per refused row count), a NOTICE per known-red fixture that was red,
+          # per refusal of the runner), a NOTICE per known-red fixture that was red,
           # and ONE NOTICE with the counts. A fixture's name is the runner's own
           # RED line's, never a path a fixture printed. GitHub shows at most ten
           # annotations of a level per step: past nine, the tenth names the rest.
           void=$(grep -m1 '^void rows:' suite.log || echo "void rows: no line")
-          echo "::notice::$(esc "suite counts: $(grep -m1 'fixtures run:' suite.log); fixtures not green: $(grep -c '^RED ' suite.log); unexpected: $unexpected; $void; suite rc $(cat suite.rc); $started to $ended")"
+          echo "::notice::$(esc "suite counts: $(grep -m1 'fixtures run:' suite.log); fixtures not green: $(grep -c '^RED ' suite.log); unexpected: $unexpected; refusals besides not green: $(wc -l < refusals.txt | tr -d ' ')$(cut -c1-100 refusals.txt | awk '{ printf "%s%s", (NR > 1 ? " | " : " ("), $0 } END { if (NR) printf ")" }'); $void; suite rc $(cat suite.rc); $started to $ended")"
+          # THE LINE IS READ WHOLE and split at its first tab: read with the tab in
+          # IFS would trim one that ends the message, the end of a hard line.
+          tab=$(printf '\t')
           k=0
-          while IFS="$(printf '\t')" read -r fx msg; do
+          while IFS= read -r line; do fx=${line%%"$tab"*}; msg=${line#*"$tab"}
             k=$((k+1)); [ "$k" -le 9 ] || break
             echo "::error::$(esc "UNEXPECTED $fx: $msg")"
           done < errors.txt
           ne=$(wc -l < errors.txt | tr -d ' '); nk=$(wc -l < known.txt | tr -d ' ')
           [ "$ne" -le 9 ] || echo "::error::$(esc "and $((ne - 9)) more unexpected: $(tail -n +10 errors.txt | cut -f1 | tr '\n' ' ')")"
           k=0
-          while IFS="$(printf '\t')" read -r fx msg; do
+          while IFS= read -r line; do fx=${line%%"$tab"*}; msg=${line#*"$tab"}
             k=$((k+1)); [ "$k" -le 8 ] || break
             echo "::notice::$(esc "$fx: $msg")"
           done < known.txt
