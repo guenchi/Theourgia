@@ -371,6 +371,12 @@
       (decide (append planned (seven 0 'not-executed stretch))) to-complete)
 (want "RP-37b CONTROL: seven strays for sub-operation 3 of a request that has none: as if they were not there"
       (decide (seven 3 'not-executed stretch)) '(execute))
+;; a sub-operation is missing and is not asked about: the answer is made before that
+(want "RP-47 CONTROL: a request of two sub-operations with no record, and seven strays for the first: as if they were not there"
+      (request-decision id fp who after (seven 0 'not-executed stretch) '() 2 '()) '(execute))
+(want "RP-48 CONTROL: a plan whose records have another fingerprint, and seven strays for its missing member: a mismatch"
+      (request-decision id "fp-2" who after (append planned (seven 1 'not-executed stretch)) '() #f '())
+      (list 'req-mismatch plan-at))
 
 ;; ---- what a resolution is to the request decided ------------------------------------------
 ;; A RESOLUTION THE REQUEST ITSELF WROTE is its record, and no determination

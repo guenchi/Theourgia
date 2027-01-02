@@ -241,15 +241,15 @@
 
   (define (request-decision identity fingerprint who after evidence intervals given-size successors)
     (let* ((records (filter (lambda (e) (or (not (resolution? (ev-payload e))) (wrote? identity e))) evidence))
-           (about (joined-copies (resolution-evidence (filter (lambda (e) (about? identity e)) evidence))))
-           (strays (countable-strays (remp ev-delivered? about) records (declared-size records given-size))))
+           (about (joined-copies (resolution-evidence (filter (lambda (e) (about? identity e)) evidence)))))
       (define (given subset)
         (decision-given fingerprint who after records
                         (filter (lambda (e) (or (ev-delivered? e) (memq e subset))) about)
                         intervals given-size successors))
       (define (given/caught subset) (guard (e (#t #f)) (given subset)))
       (define (unknown? answer) (and (pair? answer) (eq? (car answer) 'unknown)))
-      (let ((countable (given '())))
+      (let* ((countable (given '()))
+             (strays (countable-strays (remp ev-delivered? about) records (declared-size records given-size) countable)))
         (define (not-counted) (cons 'resolution-not-counted (stray-pairs strays)))
         (define (held)
           (if (unknown? countable) (append countable (list (not-counted))) (list 'unknown (not-counted))))
@@ -300,11 +300,20 @@
   ;; counted), and one for a sub-operation the decision does not ask about.
   ;; It asks about the whole request and about each missing sub-operation, and
   ;; the request's own records say which those are.
-  (define (countable-strays strays records plan-size)
-    (define present (if (and plan-size (pair? strays)) (present-indices records) '()))
+  ;;
+  ;; NOR IS A SUB-OPERATION ASKED ABOUT WHERE COUNTABLE, the answer of the
+  ;; countable records alone, is execute or req-mismatch. Each is made by one
+  ;; rule, above the one that asks; whether a decision gets that far is read
+  ;; from the request's own records, the same in every subset; and the only
+  ;; rule before them that reads a determination reads those for the whole
+  ;; request. Where COUNTABLE is an unknown such a stray is kept, though there
+  ;; may be no subset that reads it: the answer is an unknown either way.
+  (define (countable-strays strays records plan-size countable)
+    (define asks-of-subs? (and plan-size (not (memq (car countable) '(execute req-mismatch)))))
+    (define present (if (and asks-of-subs? (pair? strays)) (present-indices records) '()))
     (define (asked? sub)
       (or (eq? sub 'all)
-          (and plan-size (< sub plan-size) (not (memv sub present)))))
+          (and asks-of-subs? (< sub plan-size) (not (memv sub present)))))
     (filter (lambda (e)
               (let ((r (ev-payload e)))
                 (and (not (scope-problem r plan-size)) (not (open-interval-problem r)) (asked? (resolution-sub r)))))
