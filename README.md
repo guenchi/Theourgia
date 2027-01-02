@@ -5411,6 +5411,12 @@ see "The socket is a link") answers `(error socket-path-too-long (path <p>)
 2, before anything is created; the MCP shell refuses such a path before it
 spawns. A client CONNECTING checks only the public path against `sun_path`,
 so a daemon already listening there is reached whatever its private name.
+Where the public path itself does not fit, a plain command asks whether
+anything is at it. Nothing: no daemon is listening, and the command is
+answered in process, as under a short path. Anything, or a path that cannot be
+asked about: the same `socket-path-too-long`, exit 75, since a daemon started
+under a shorter spelling of that directory may be listening there. A stream
+verb needs a daemon and is refused either way.
 
 **A store replaced under it.** Stop the daemon before switching the git
 branch of a repository that holds its store, or restoring the store's files

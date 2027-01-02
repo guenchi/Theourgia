@@ -461,18 +461,36 @@
     (let ((d (read (open-string-input-port (utf8->string frame)))))
       (string->utf8 (render-wire (cons 'request (cons 1 (cddr d)))))))
 
-  (define (call-once path frame)
-    (if (not (socket-path-fits? path))
-        ;; NEVER: `not-sent`, NOT `transport-error`. Nothing went out, so the
-        ;; outcome is not unknown -- it is known, and it is that this
-        ;; request did not happen. Reported as a transport error the
-        ;; caller was told "execution may be unknown", which is the same
-        ;; untrue sentence the MCP shell used to produce for a server that
-        ;; would not start.
-        (list 'not-sent (path-too-long path))
-        (call-on-socket path frame)))
+  ;; IS NOTHING AT PATH? Asked as channel.sc and core.sc ask before they connect
+  ;; (entry-type, which follows a link): a link that leads nowhere is nothing,
+  ;; as a connect to it says. A path that cannot be asked about is not known to
+  ;; be empty, and is not.
+  (define (nothing-at? path)
+    (guard (e ((unreadable-entry? e) #f))
+      (eq? 'absent (entry-type path))))
 
-  ;; NEVER: ONLY A FAILURE TO CONNECT MAY BE CALLED `no-daemon`. The guard
+  ;; A PATH TOO LONG TO CONNECT TO IS ASKED WHETHER ANYTHING IS THERE. Nothing:
+  ;; nobody is listening at it under any spelling of its directory, which is what
+  ;; a connect answering ENOENT says of a short path, and the outcome is the
+  ;; same no-daemon. Anything: a daemon started under a shorter spelling may be
+  ;; listening there and this one cannot reach it, so the request is refused.
+  ;; A STREAM'S CONNECT (stream-client.sc stream-on) DOES NOT ASK: a stream needs
+  ;; a daemon and none can be started at such a path, so the path's refusal says
+  ;; more there than no-daemon would.
+  (define (call-once path frame)
+    (cond
+      ((socket-path-fits? path) (call-on-socket path frame))
+      ((nothing-at? path) (list 'no-daemon ENOENT))
+      ;; NEVER: `not-sent`, NOT `transport-error`. Nothing went out, so the
+      ;; outcome is not unknown -- it is known, and it is that this
+      ;; request did not happen. Reported as a transport error the
+      ;; caller was told "execution may be unknown", which is the same
+      ;; untrue sentence the MCP shell used to produce for a server that
+      ;; would not start.
+      (else (list 'not-sent (path-too-long path)))))
+
+  ;; NEVER: ONLY A FAILURE TO CONNECT MAY BE CALLED `no-daemon`, or a path that
+  ;; cannot be connected to and holds no entry (call-once above). The guard
   ;; used to enclose the exchange as well, so an error raised AFTER the
   ;; frame had gone out could be classified as "nothing was listening" --
   ;; and the caller answers that by starting a server and sending again.

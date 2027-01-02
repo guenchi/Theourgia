@@ -171,6 +171,11 @@
    fact a
    "missing-home's ask of one home: only the no-home datum machine-home or run-root raises is caught and answered as the value, which each program's start check answers and stops on; any other condition, an unreadable entry among them, is not caught and goes on up; no file is read here"
    (e ((and (pair? e) (eq? (car e) (quote error)) (pair? (cdr e)) (eq? (cadr e) (quote no-home))) e)))
+  ("client.sc" (nothing-at?) 1 guard
+   ((unreadable-entry? e))
+   conservative a
+   "nothing-at?: a socket path too long to connect to that cannot be asked about is not observed absence, so the request is refused socket-path-too-long as it was before the question existed, and is never answered beside a daemon that may be listening there"
+   (e ((unreadable-entry? e) #f)))
   ("client.sc" (call-on-socket) 1 guard
    ((fs-error? e))
    unrelated a
