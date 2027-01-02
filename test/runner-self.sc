@@ -590,6 +590,14 @@
           ((and in? (starts-with? (car ls) "REFUSING")) (reverse acc))
           (in? (loop (cdr ls) #t (cons (car ls) acc)))
           (else (loop (cdr ls) #f acc)))))
+;; WHICH OF count_leaks' PLACES COUNTED, read from the line it announces itself
+;; with; #f when the log holds none of them.
+(define (leak-place c)
+  (let ((log (run-log c)))
+    (cond ((contains? log "leak count: machine-wide by executable name") "the count by name")
+          ((contains? log "leak count: by this run's token, ") "the count by token without one of its own")
+          ((contains? log "LEAKED-PROCESSES: ") "the count by token, the environment shown")
+          (else #f))))
 (define (word-in? line w)
   (let loop ((i 0))
     (and (<= (+ i (string-length w)) (string-length line))
@@ -748,7 +756,9 @@
 ;; ps'S TEXT IS PRINTED UNCHANGED. A command holding a newline is read from ps
 ;; while its process still runs, and the run's log holds that text under the
 ;; leak, with its backslashes, if that is how this ps spells it. The three
-;; places that print such a line are signal-audit's SA-8g, over stand-ins.
+;; places that print such a line are signal-audit's SA-8g, over stand-ins; the
+;; row says which of them printed this one, by the count the run's log announces.
+;; Only where sh's echo expands escapes does an echo in that place red this row.
 (let ((c (inner! '("ok.py" "leakline.sc"))))
   (start! c)
   (let* ((p (pid-registered! (string-append (car c) "/sleeper2.pid")))
@@ -759,10 +769,11 @@
                  (if (and (> n 0) (char=? #\newline (string-ref t (- n 1)))) (substring t 0 (- n 1)) t))))
     (stop-pid! (string-append (car c) "/sleeper2.pid"))
     (printf "RS-3 ps spells the command ~s\n" text)
-    (want "RS-3 a leaked process whose command holds a newline is printed as ps prints it: two spaces, the pid, a space, ps's text"
-          (list done (integer? p) (contains? text "sleeper2.ss") (contains? text "second")
+    (printf "RS-3 printed by ~a\n" (leak-place c))
+    (want "RS-3 a leaked process whose command holds a newline is printed as ps prints it: two spaces, the pid, a space, ps's text; the place is one of the three"
+          (list (string? (leak-place c)) done (integer? p) (contains? text "sleeper2.ss") (contains? text "second")
                 (and (integer? p) (contains? (run-log c) (string-append "\n  " (number->string p) " " text "\n"))))
-          '(#t #t #t #t #t))))
+          '(#t #t #t #t #t #t))))
 ;; THE TWO COUNTS CAN CANCEL. A foreign process alive at the first count
 ;; ends during the run while a fixture leaves one behind: a before/after
 ;; total is unchanged, and the leak is still a leak.

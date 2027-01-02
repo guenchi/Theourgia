@@ -425,33 +425,62 @@
       refused-for-the-path)
 
 ;; THE SHELL starts a daemon when it finds none, and none can be started at such
-;; a path. -> the line that answers its tools/call
-(define (shell-call tag)
+;; a path. -> the lines that answer its tools/call and its tools/list
+(define (shell-calls tag env)
   (let ((in (string-append here "/" tag ".in")) (out (string-append here "/" tag ".out")))
     (call-with-output-file in
       (lambda (p)
         (for-each (lambda (l) (put-string p l) (newline p))
           '("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"probe\",\"version\":\"1\"}}}"
             "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"
-            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"theourgia_outline\",\"arguments\":{\"argv\":[]}}}"))))
-    (system (string-append (env-prefix (at-run long-run)) " scheme --script ../mcp/server.sc --store " long-store
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"theourgia_outline\",\"arguments\":{\"argv\":[]}}}"
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\",\"params\":{}}"))))
+    (system (string-append (env-prefix (string-append (at-run long-run) env)) " scheme --script ../mcp/server.sc --store " long-store
                            " < " in " > " out " 2> " out ".err"))
-    (or (find (lambda (l) (contains? l "\"id\":2,")) (text-lines (file-text out))) 'no-answer)))
+    (let ((lines (text-lines (file-text out))))
+      (map (lambda (id) (or (find (lambda (l) (contains? l id)) lines) 'no-answer)) '("\"id\":2," "\"id\":3,")))))
 (define (text-lines t)
   (let loop ((i 0) (from 0) (acc '()))
     (cond ((= i (string-length t)) (reverse (if (> i from) (cons (substring t from i) acc) acc)))
           ((char=? (string-ref t i) #\newline) (loop (+ i 1) (+ i 1) (cons (substring t from i) acc)))
           (else (loop (+ i 1) from acc)))))
-;; -> (<form> <names the path's refusal>), the line itself when it has neither form
-(define (shell-form line)
+;; -> (<form> <names KIND>), the line itself when it has none of the forms: a tool
+;; result with the refusal, an error object with it, or the sentence of a request
+;; that was not sent
+(define (shell-form line kind)
   (cond ((not (string? line)) line)
-        ((contains? line "\"isError\":true") (list 'tool-result (contains? line "socket-path-too-long")))
-        ((contains? line "-32603") (list 'not-sent (contains? line "socket-path-too-long")))
+        ((contains? line "\"isError\":true") (list 'tool-result (contains? line kind)))
+        ((contains? line "-32603") (list 'not-sent (contains? line kind)))
+        ((contains? line "-32000") (list 'error-object (contains? line kind)))
         (else line)))
-(define shell-at-nothing (shell-form (shell-call "shell-nothing")))
-(want "P-7 the MCP shell with nothing at the path: the start it then tries is refused for the path, a tool result with the refusal; no daemon"
+(define (shell-forms tag env kind) (map (lambda (l) (shell-form l kind)) (shell-calls tag env)))
+(define shell-at-nothing (shell-forms "shell-nothing" "" "socket-path-too-long"))
+(want "P-7 the MCP shell with nothing at the path: the start it then tries is refused for the path, for tools/call a tool result with the refusal and for tools/list an error object with it; no daemon"
       (list shell-at-nothing (alive-under long-store))
-      '((tool-result #t) "0"))
+      '(((tool-result #t) (error-object #t)) "0"))
+(want "P-7 the MCP shell there with an idle setting that is no count: refused for the setting, which it reads before a start, as under a short path"
+      (shell-forms "shell-idle" "THEOURGIA_IDLE_EXIT=abc " "bad-environment")
+      '((tool-result #t) (error-object #t)))
+
+;; THE TWO SIDES OF THE LIMIT, in process, over a plain file so that they differ:
+;; one byte under it the path is connected to, at it the path is not. And at it
+;; with nothing there, the outcome is the datum of a short path with nothing there.
+(define call-in-process (eval 'call! (environment '(theourgia client))))
+(define path-limit ((eval 'sun-path-max (environment '(theourgia ffi)))))
+(define (path-of-length n)
+  (let ((stem (string-append sock-here "/")))
+    (string-append stem (make-string (- n (string-length stem)) #\p))))
+(define (called path) (call-in-process path (string->utf8 "(request 1)\n")))
+(define under-limit (path-of-length (- path-limit 1)))
+(define at-limit (path-of-length path-limit))
+(want "P-7 at the limit with nothing there, call! answers what it answers for a short path with nothing there: no-daemon, the same datum"
+      (let ((a (called at-limit)) (b (called (string-append sock-here "/none")))) (list (equal? a b) (and (pair? a) (car a))))
+      '(#t no-daemon))
+(system (string-append "echo stale > " under-limit " && echo stale > " at-limit))
+(want "P-7 TWIN: a plain file one byte under the limit is connected to, as before; one at the limit is not, and is refused for the path"
+      (let ((a (called under-limit)) (b (called at-limit)))
+        (list (car a) (car b) (and (eq? (car b) 'not-sent) (cadr (cadr b)))))
+      '(no-daemon not-sent socket-path-too-long))
 
 ;; SOMETHING AT THE PATH. First a daemon, started under the short spelling.
 (system (string-append "ln -s " near-run " " long-run))
@@ -476,30 +505,28 @@
 (want "P-7 a plain file at the path: refused for the path"
       (path-refusal (long-client "outline"))
       refused-for-the-path)
-(define shell-at-entry (shell-form (shell-call "shell-entry")))
-(want "P-7 TWIN: the MCP shell with an entry at the path: the request is not sent, as before; no daemon"
+(define shell-at-entry (shell-forms "shell-entry" "" "socket-path-too-long"))
+(want "P-7 TWIN: the MCP shell with an entry at the path: neither request is sent, as before; no daemon"
       (list shell-at-entry (alive-under long-store))
-      '((not-sent #t) "0"))
-(system (string-append "rm -f " entry " && ln -s " entry ".nowhere " entry))
+      '(((not-sent #t) (not-sent #t)) "0"))
+(system (string-append "rm -f " entry " && mkdir " entry))
+(want "P-7 a directory at the path: refused for the path"
+      (path-refusal (long-client "outline"))
+      refused-for-the-path)
+(system (string-append "rmdir " entry " && ln -s " entry ".nowhere " entry))
 (define dangling-read (long-client "outline"))
 (want "P-7 a link that leads nowhere at the path: answered in process, as under a short path"
       (list (rc-of dangling-read) (contains? (out-of dangling-read) "LONG-one")
             (let ((r (near-client "outline"))) (list (rc-of r) (contains? (out-of r) "LONG-one"))))
       '(0 #t (0 #t)))
 
-;; A PATH THAT CANNOT BE ASKED ABOUT: its directory is not searchable. A process
-;; that may search any directory (root) cannot make this state, so the row asks
-;; first whether the directory refuses this one.
+;; A PATH THAT CANNOT BE ASKED ABOUT: a link that leads to itself, which no
+;; process can follow, whoever runs it.
+(system (string-append "rm -f " entry " && ln -s " entry " " entry))
+(want "P-7 a link that leads to itself at the path: what is there is not known, refused for the path"
+      (path-refusal (long-client "outline"))
+      refused-for-the-path)
 (system (string-append "rm -f " entry))
-(define entry-dir
-  (let loop ((i (- (string-length entry) 1))) (if (char=? (string-ref entry i) #\/) (substring entry 0 i) (loop (- i 1)))))
-(system (string-append "chmod 000 " entry-dir))
-(if (zero? (system (string-append "ls " entry-dir "/. > /dev/null 2>&1")))
-    (printf "SKIP P-7 a directory that cannot be searched: this process searches one of mode 000 (run it as an ordinary user)\n")
-    (want "P-7 the directory of the path cannot be searched: what is there is not known, refused for the path"
-          (path-refusal (long-client "outline"))
-          refused-for-the-path))
-(system (string-append "chmod 700 " entry-dir))
 
 ;; ---- P-8 a store that is not there -----------------------------------------
 ;;

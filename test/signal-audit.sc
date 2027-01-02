@@ -849,11 +849,20 @@
 ;; of count_leaks' three places prints two processes here, bps a stand-in that
 ;; answers a text holding \012, \t and \c, and bpgrep one that answers the
 ;; two pids: by the token before the probe has finished, by the token with the
-;; environment shown, and by name where no platform shows it.
+;; environment shown, and by name where no platform shows it. THE STAND-INS
+;; ANSWER ONLY WHAT THE RUNNER ASKS TODAY: bps for -ww -o command= -p and one of
+;; the two pids, each with a text of its own, bpgrep for -x scheme; anything else
+;; gets a text no row expects. The second text holds percent signs, which a
+;; command put into printf's format would lose.
 ;; WHAT THE STAND-INS DO NOT SAY: that a real ps prints such a text. That is
 ;; runner-self's RS-3 row on a process left with a newline in its command.
-(define ps-text "scheme --script a\\012b.ss x\\ty \\c and the rest")
-(call-with-output-file (string-append here "/ps-text") (lambda (p) (put-string p ps-text) (newline p)) 'truncate)
+(define ps-texts
+  '(("101" . "scheme --script a\\012b.ss x\\ty \\c and the rest")
+    ("102" . "scheme --script b.ss 100% of %s and %d %")))
+(for-each
+  (lambda (x)
+    (call-with-output-file (string-append here "/ps-" (car x)) (lambda (p) (put-string p (cdr x)) (newline p)) 'truncate))
+  ps-texts)
 (define print-cases
   '(("sa8g-early" "by the token, before the probe has finished" "probe_done=0; probe_unowned=0; env_visible=1; schemes_before=0")
     ("sa8g-token" "by the token, the environment shown" "probe_done=1; probe_unowned=0; env_visible=1; schemes_before=0")
@@ -863,7 +872,9 @@
     "count_run_root() { echo 0; }"
     "run_root_before=0; real_run_root=/nonexistent; token=TOKEN; snap_dir=/nonexistent"
     "snapshot() { return 0; }; carrying_token() { printf '101\\n102\\n'; }"
-    (string-append "bps() { cat " here "/ps-text; }; bpgrep() { printf '101\\n102\\n'; }")
+    (string-append "bps() { case \"$*\" in '-ww -o command= -p 101') cat " here "/ps-101 ;; '-ww -o command= -p 102') cat " here
+                   "/ps-102 ;; *) echo \"ASKED OTHERWISE: $*\" ;; esac; }")
+    "bpgrep() { case \"$*\" in '-x scheme') printf '101\\n102\\n' ;; *) echo 999 ;; esac; }"
     flags
     "count_leaks"
     "echo \"leaked=$leaked\""))
@@ -963,9 +974,9 @@
   (lambda (c)
     (let ((out (if leak-cuts (sh-out (car c)) "")))
       (printf "SA-8g ~a said ~s\n" (car c) out)
-      (want (format "SA-8g the processes counted ~a are printed one a line: two spaces, the pid, a space and ps's text with its backslashes" (cadr c))
+      (want (format "SA-8g the processes counted ~a are printed one a line: two spaces, the pid, a space and ps's text, backslashes and percent signs as they are" (cadr c))
             (list (printed-under-leaked out) (has? out "leaked=1"))
-            (list (map (lambda (pid) (string-append "  " pid " " ps-text)) '("101" "102")) #t))))
+            (list (map (lambda (x) (string-append "  " (car x) " " (cdr x))) ps-texts) #t))))
   print-cases)
 
 (system (string-append "rm -rf " here))

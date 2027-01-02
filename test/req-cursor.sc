@@ -33,7 +33,14 @@
 ;;   RC-8  TWIN: the writer's name is taken as before, and its replay is one; a
 ;;         well-formed name of no writer here is not malformed
 ;;   RC-9  one path through a daemon and one on the local route
-(import (chezscheme) (theourgia rpc) (theourgia log))
+;;   RC-10 TWIN: the refusals that stand before this one keep their place
+;;   RC-11 a request written under a path by a caller of the library, which
+;;         parses no cursor, and sent again by the verb: malformed-cursor now,
+;;         not a replay, and nothing written
+;; insert, commit, set and batch are a sample: every tracked verb's cursor is
+;; parsed by the one caller of parse-after, before the verb runs.
+(import (chezscheme) (theourgia rpc) (theourgia log)
+        (only (theourgia store) make-write-request with-store-write))
 ;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
 ;; checked before any shell command is built from them.
 (include "expected.ss")
@@ -134,6 +141,28 @@
             (length (or (clause 'items (rpc-dispatch copy '(drafts "--writer" "me") "test")) '())))
       (list #t malformed #t 1))
 
+(want "RC-4 a set and a batch with the path to the writer's directory: malformed-cursor, nothing written"
+      (let ((at (cursor (by-path W) W-end)) (before (ends copy)))
+        (list (rpc-dispatch copy (list 'set block "title" "renamed" "--req" "N4" "--cursor" at) "test")
+              (rpc-dispatch copy (list 'batch "((insert root #f ((kind . section) (title . \"batched\"))))" "--req" "N5" "--cursor" at) "test")
+              (equal? (ends copy) before)))
+      (list malformed malformed #t))
+;; THE SAME REQUEST, FIRST WRITTEN THROUGH A DOOR THAT TAKES THE CURSOR AS DATA
+;; (make-write-request asks for a string and a number), then sent by the verb.
+(define by-hand
+  (caught (with-store-write copy (lambda (state view) (list '(insert root #f ((kind . section) (title . "tracked")))))
+                            "test" (make-write-request "test" 'insert '("--title" "tracked") "N6" (cons (by-path W) W-end)))))
+(define by-hand-ends (ends copy))
+(printf "written by hand: ~s\n" by-hand)
+(want "RC-11 a request a library caller wrote under the path, sent again by insert with that spelling: malformed-cursor, not a replay, nothing written"
+      (list (and (pair? by-hand) (pair? (car by-hand)) (car (car by-hand))) (equal? by-hand-ends copy-ends)
+            (insert! copy "N6" (cursor (by-path W) W-end)) (equal? (ends copy) by-hand-ends))
+      (list 'ok #f malformed #t))
+(want "RC-10 TWIN: a path and no request id is cursor-without-req, a path and a malformed request id malformed-req-id, as before"
+      (list (rpc-dispatch copy (list 'insert "--title" "t" "--cursor" (cursor (by-path W) W-end)) "test")
+            (insert! copy "not an id!" (cursor (by-path W) W-end)) (equal? (ends copy) by-hand-ends))
+      '((error bad-request cursor-without-req) (error bad-request malformed-req-id) #t))
+
 ;; A CLOSED STRETCH: the registry stands 3 above the writer's log, as after a log
 ;; cut back, and the adopt that finds it retires the writer with the stretch.
 (define (live-writer st) (let* ((ls (log-open st)) (w (local-writer-of st ls))) (load-commit! ls) w))
@@ -173,8 +202,8 @@
 (want "RC-6 a writer of seven characters and one of nine, each of the class: malformed-cursor, nothing written"
       (list (taken (list (substring W 0 7) (string-append W "0"))) (equal? (ends store) store-ends))
       '(() #t))
-(want "RC-6 eight characters, one of them an upper-case letter, a dot, a slash, a blank, a NUL, a letter outside ASCII, or a neighbour of the class: malformed-cursor, nothing written"
-      (list (taken (map with-last (list #\A #\Z #\. #\/ #\space #\nul #\x00E9 #\x0660 #\` #\{ #\_)))
+(want "RC-6 eight characters, one of them an upper-case letter, a dot, a slash, a blank, a NUL, a letter or a digit outside ASCII, or a neighbour of the class: malformed-cursor, nothing written"
+      (list (taken (map with-last (list #\A #\Z #\. #\/ #\space #\nul #\x00E9 #\x0660 #\xFF11 #\` #\{ #\_)))
             (equal? (ends store) store-ends))
       '(() #t))
 (want "RC-7 a writer of 65536 characters of the class: malformed-cursor, nothing written"
@@ -182,11 +211,13 @@
       (list malformed #t))
 (define live-end (end-seq store W))
 (define unheard (if (string=? W "zzzzzzzz") "yyyyyyyy" "zzzzzzzz"))
-(want "RC-8 TWIN: the live writer's name is taken as before and the request sent again is its replay; a well-formed name of no writer here is not malformed"
+(want "RC-8 TWIN: the live writer's name is taken as before and the request sent again is its replay"
       (list (shape (insert! store "T1" (cursor W live-end))) (shape (insert! store "T1" (cursor W live-end)))
-            (- (end-seq store W) live-end)
-            (equal? malformed (insert! store "T2" (cursor unheard 0))))
-      '((ok new) (ok replay) 1 #f))
+            (- (end-seq store W) live-end))
+      '((ok new) (ok replay) 1))
+(want "RC-8 TWIN: a well-formed name of no writer here is not malformed: it reaches the decision, as before"
+      (shape (insert! store "T2" (cursor unheard 0)))
+      '(error cursor-unreachable))
 
 ;; ---- the routes ------------------------------------------------------------------
 (include "signal-send.ss")
