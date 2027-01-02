@@ -373,6 +373,12 @@
         "(define spawn! (eval 'spawn-detached! (environment '(theourgia ffi))))\n"
         "(spawn! (list \"scheme\" \"--script\" \"sleeper2.ss\"))\n"
         (await-file "sleeper2.pid")))
+    ;; The same, with a newline inside its command line.
+    (scheme-fixture "leakline"
+      (string-append
+        "(define spawn! (eval 'spawn-detached! (environment '(theourgia ffi))))\n"
+        "(spawn! (list \"scheme\" \"--script\" \"sleeper2.ss\" \"first\\nsecond\"))\n"
+        (await-file "sleeper2.pid")))
     ;; Leaves a process behind that is not scheme.
     (scheme-fixture "leaksh"
       "(system \"python3 -c 'import os, time; os.setsid(); time.sleep(90)' > /dev/null 2>&1 < /dev/null & echo $! > sleepsh.pid\")\n")
@@ -739,6 +745,24 @@
           ;; "python3" (measured 09-23).
           (listed? c p3 "time.sleep(90)")
           #t)))
+;; ps'S TEXT IS PRINTED UNCHANGED. A command holding a newline is read from ps
+;; while its process still runs, and the run's log holds that text under the
+;; leak, with its backslashes, if that is how this ps spells it. The three
+;; places that print such a line are signal-audit's SA-8g, over stand-ins.
+(let ((c (inner! '("ok.py" "leakline.sc"))))
+  (start! c)
+  (let* ((p (pid-registered! (string-append (car c) "/sleeper2.pid")))
+         (done (finished? c 120))
+         (ps-out (string-append (car c) "/ps.out"))
+         (_ (when (integer? p) (sh "ps -ww -o command= -p " (number->string p) " > " ps-out)))
+         (text (let* ((t (slurp ps-out)) (n (string-length t)))
+                 (if (and (> n 0) (char=? #\newline (string-ref t (- n 1)))) (substring t 0 (- n 1)) t))))
+    (stop-pid! (string-append (car c) "/sleeper2.pid"))
+    (printf "RS-3 ps spells the command ~s\n" text)
+    (want "RS-3 a leaked process whose command holds a newline is printed as ps prints it: two spaces, the pid, a space, ps's text"
+          (list done (integer? p) (contains? text "sleeper2.ss") (contains? text "second")
+                (and (integer? p) (contains? (run-log c) (string-append "\n  " (number->string p) " " text "\n"))))
+          '(#t #t #t #t #t))))
 ;; THE TWO COUNTS CAN CANCEL. A foreign process alive at the first count
 ;; ends during the run while a fixture leaves one behind: a before/after
 ;; total is unchanged, and the leak is still a leak.
@@ -1758,6 +1782,14 @@
         (list rc (contains? text (string-append "REFUSING: THEOURGIA_TEST_ROOT " guard-line " (it holds ' ')"))
               (slurp (cadr s)) (entries (car s)) (entries (string-append (car s) "/a")))
         '(2 #t "kept" ("a") ("keep"))))
+;; THE VALUE IS PRINTED AS IT WAS GIVEN: a backslash is one of the characters
+;; refused, and an echo that expands escapes broke the line that says so.
+(let* ((c (inner! '())) (out (string-append (car c) "/s7.out")) (value (string-append root "/s7/a\\nb"))
+       (rc (sh "cd " (car c) " && THEOURGIA_TEST_ROOT='" value "' sh run-fixtures.sh > " out " 2>&1 < /dev/null")))
+  (want "RS-S7 the runner given a base holding a backslash and an n refuses it on one line, the value as it was given: exit 2"
+        (list rc (and (member (string-append "REFUSING: THEOURGIA_TEST_ROOT " guard-line " (it holds '\\'): " value) (lines-of (slurp out))) #t)
+              (file-exists? (string-append root "/s7")))
+        '(2 #t #f)))
 (let* ((c (inner! '())) (s (spaced-case "s2")) (out (string-append (car c) "/s2.out")))
   (s-fixture! (car c) "s2")
   (let* ((rc (sh "cd " (car c) " && THEOURGIA_TEST_ROOT='" (caddr s) "' scheme --script s2.sc > " out " 2>&1 < /dev/null"))

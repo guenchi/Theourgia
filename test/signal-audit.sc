@@ -843,13 +843,46 @@
     ("sa8d-signal-none" none "probe_done=0; probe_unowned=0" #t "LEAK COUNT NOT TAKEN: the by-name count has no baseline" "leaked=1")
     ("sa8d-signal-failed" failed "probe_done=0; probe_unowned=0" #t "LEAK COUNT NOT TAKEN: the by-name count has no baseline" "leaked=1")
     ("sa8d-before-none" none "probe_done=0; probe_unowned=0" #f #f "leaked=0")))
+;; THE LINE UNDER LEAKED-PROCESSES IS WHAT ps PRINTED, UNCHANGED. ps spells a
+;; newline of a command as backslash 012, and an echo that expands escapes made
+;; two lines of it; a \c ended the line and joined the next process to it. Each
+;; of count_leaks' three places prints two processes here, bps a stand-in that
+;; answers a text holding \012, \t and \c, and bpgrep one that answers the
+;; two pids: by the token before the probe has finished, by the token with the
+;; environment shown, and by name where no platform shows it.
+;; WHAT THE STAND-INS DO NOT SAY: that a real ps prints such a text. That is
+;; runner-self's RS-3 row on a process left with a newline in its command.
+(define ps-text "scheme --script a\\012b.ss x\\ty \\c and the rest")
+(call-with-output-file (string-append here "/ps-text") (lambda (p) (put-string p ps-text) (newline p)) 'truncate)
+(define print-cases
+  '(("sa8g-early" "by the token, before the probe has finished" "probe_done=0; probe_unowned=0; env_visible=1; schemes_before=0")
+    ("sa8g-token" "by the token, the environment shown" "probe_done=1; probe_unowned=0; env_visible=1; schemes_before=0")
+    ("sa8g-name" "by name" "probe_done=1; probe_unowned=0; env_visible=0; schemes_before=0; snap_tried=0; snap_worked=0")))
+(define (print-script name flags)
+  (sh-script name cut-helpers cut-count-leaks
+    "count_run_root() { echo 0; }"
+    "run_root_before=0; real_run_root=/nonexistent; token=TOKEN; snap_dir=/nonexistent"
+    "snapshot() { return 0; }; carrying_token() { printf '101\\n102\\n'; }"
+    (string-append "bps() { cat " here "/ps-text; }; bpgrep() { printf '101\\n102\\n'; }")
+    flags
+    "count_leaks"
+    "echo \"leaked=$leaked\""))
+;; -> the lines between the LEAKED-PROCESSES line and leaked=
+(define (printed-under-leaked text)
+  (let loop ((ls (text-lines text)) (in? #f) (acc '()))
+    (cond ((null? ls) (list 'no-end (reverse acc)))
+          ((and in? (has? (car ls) "leaked=")) (reverse acc))
+          ((has? (car ls) "LEAKED-PROCESSES: 101 102 -- ") (loop (cdr ls) #t acc))
+          (else (loop (cdr ls) in? (if in? (cons (car ls) acc) acc))))))
 (define leak-cuts (and cut-helpers cut-count-leaks cut-on-signal #t))
+(when leak-cuts
+  (for-each (lambda (c) (print-script (car c) (caddr c))) print-cases))
 (when leak-cuts
   (for-each (lambda (c) (leak-script (car c) (cadr c) (caddr c) (cadddr c))) leak-cases))
 
 (sh-run-all (append (if cut-helpers '("sa8a" "sa8b" "sa8e" "sa8f") '())
                     (if probe-cuts '("sa8c-trap" "sa8c-killed" "sa8c-unpublished") '())
-                    (if leak-cuts (map car leak-cases) '())))
+                    (if leak-cuts (append (map car leak-cases) (map car print-cases)) '())))
 (for-each (lambda (n) (end-named-pids (sh-out n)))
           '("sa8a" "sa8b" "sa8c-trap" "sa8c-killed" "sa8c-unpublished" "sa8e" "sa8f"))
 (let* ((out (if cut-helpers (sh-out "sa8e") ""))
@@ -926,6 +959,14 @@
                   (has? out "integer expression expected"))
             '(#t #t #t #t #f #f))))
   leak-cases)
+(for-each
+  (lambda (c)
+    (let ((out (if leak-cuts (sh-out (car c)) "")))
+      (printf "SA-8g ~a said ~s\n" (car c) out)
+      (want (format "SA-8g the processes counted ~a are printed one a line: two spaces, the pid, a space and ps's text with its backslashes" (cadr c))
+            (list (printed-under-leaked out) (has? out "leaked=1"))
+            (list (map (lambda (pid) (string-append "  " pid " " ps-text)) '("101" "102")) #t))))
+  print-cases)
 
 (system (string-append "rm -rf " here))
 
