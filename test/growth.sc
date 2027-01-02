@@ -435,9 +435,10 @@
 (define (judged? name) (not (and switched? (memq name checked-verbs))))
 ;; -> GR-1's verdict for verb NAME read by clock choice C (gr1-clock's
 ;; answer) at RATIO: #t under the bound, #f over it, unreadable for a ratio
-;; that is, not-judged where the switch exempts the verb, whatever it read. The verdict does not depend on the clock: a
-;; NOTE path is judged as before (F503). The row of each verb and GR-1d both
-;; decide through here, so a verdict the NOTE path dropped is red there.
+;; that is, not-judged where the switch exempts the verb, whatever it read. The
+;; verdict does not depend on the clock: a NOTE path is judged as before
+;; (F503). The row of each verb and GR-1d both decide through here, so a
+;; verdict the NOTE path dropped is red there.
 (define (gr1-verdict name c ratio)
   (cond ((not (judged? name)) 'not-judged)
         ((eq? ratio 'unreadable) 'unreadable)
