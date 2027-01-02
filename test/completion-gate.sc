@@ -31,7 +31,9 @@
 ;;   CG-10b           on-plan is called for a completion and not for a refusal
 ;;   CG-11, 12, 16-19 the writers the range test looks along: those of every
 ;;                    record's chain, as far as each can be read
-;;   CG-13, 14, 20    a chain that cannot be read; a session with no view
+;;   CG-22            a chain that closes on itself and holds two records
+;;   CG-13, 14, 20, 23
+;;                    a chain that cannot be read; a session with no view
 ;;   CG-21            a plan published under a writer no store owns
 ;; The command line's own tests of a completion not asked the draft writer's
 ;; ownership question are ownership.sc's W8h and W8h2.
@@ -431,6 +433,23 @@
       (list (car (caught (verdict (car i5) g-after))) (quietly (car i5) g-after))
       (list 'complete (list (list 'error 'unknown (list 'retirement-unreadable (caddr i5))) #t)))
 
+;; ---- CG-23: a retirement record whose successor is no writer's name ------------------------
+;; B's own record, whole and naming the number 42
+(define (numbered! st b c)
+  (let* ((p (writer-path st b "retired.sexp")) (d (file-datum p)))
+    (call-with-output-file p
+      (lambda (o) (write (map (lambda (x) (if (eq? (car x) 'successor) (list 'successor 42) x)) d) o) (newline o)) 'replace)))
+(define i6 (spoiled! (lambda (st b) (put-member! st g-after g-plan 1 b)) numbered!))
+(define i7 (spoiled! (lambda (st b) (put-resolution! st g-after 1 'executed (list (car g-plan) 0 9))) numbered!))
+(define i8 (spoiled! (lambda (st b) #f) numbered!))
+(want "CG-23 BUILT HERE: the member's writer's record names a number as its successor: a whole plan is a replay and a determination answers, as with any chain"
+      (list (quietly (car i6) g-after) (quietly (car i7) g-after))
+      (list (list (list 'ok '(replay #t) (list 'event (cadddr i6))) #t)
+            (list (list 'error 'resolved-executed '(sub 1) (list 'event (cadddr i7))) #t)))
+(want "CG-23g and a member missing: the gate answers that the record cannot be read"
+      (quietly (car i8) g-after)
+      (list (list 'error 'unknown (list 'retirement-unreadable (car (cadr i8)))) #t))
+
 ;; ---- CG-15: a caller that hands no on-plan ---------------------------------------------
 ;; an import killed after its plan -> (<store> <writer> <passes> <the import's words>)
 (define (killed-import! name text . flags)
@@ -512,6 +531,49 @@
 (define n3 (caught (spread-row! #f #t)))
 (want "CG-19 CONTROL: the chain closes on itself and holds no stretch, and the last member's chain is whole: the request completes"
       n3 (list '(damage damage) '() (finished (cons (car (list-ref n3 5)) 2)) #f (list-ref n3 4) (list-ref n3 5)))
+(set! entries two)
+
+;; ---- CG-22: a chain that closes on itself, a record of the request on each of two writers of it ----
+;; The plan of four on A, member 0 on B, 1 on C, 2 on D, where the request is sent.
+;; B is retired to C with a stretch, and C's record names B. The walk from B gives C and
+;; the walk from C gives B, so the list is whole only when both are walked.
+(set! entries (append three (list (list 3 'set b2 'note "planned 3"))))
+(define m4 (copy! original))
+(define m4-after (cons (owned-of m4) 1))
+(checked "insert" (ask m4 'insert "--title" "own" "--text" "own record"))
+(define m4-plan (put-plan! m4 m4-after))
+;; -> (<store> <member 0> <member 1> <B's stretches> <the request's evidence>)
+(define (closed-chain!)
+  (let ((b-store (copy! original)) (d-store (copy! original)))
+    (lay! m4 b-store (car m4-plan))
+    (lay! m4 d-store (car m4-plan))
+    (let* ((b (put-member! b-store m4-after m4-plan 0 m4-plan)) (to-c (adopt-ahead! b-store 3))
+           (c (put-member! b-store m4-after m4-plan 1 b)) (to-e (adopt-damaged! b-store)))
+      (lay! b-store d-store (car b))
+      (lay! b-store d-store (car c))
+      (circular! d-store (car b) (car c))
+      (put-member! d-store m4-after m4-plan 2 c)
+      (list d-store b c (stretches-of d-store (car b)) (store-evidence d-store (identity m4-after))))))
+;; the store built again until its evidence holds B's record before C's: writers' names, and
+;; so that order, are the store's own to give
+(define (b-first? x)
+  (let ((ws (map (lambda (e) (car (car e))) (list-ref x 4))))
+    (> (length (member (car (cadr x)) ws)) (length (member (car (caddr x)) ws)))))
+(define (closed-chain-b-first!)
+  (let loop ((k 0))
+    (let ((x (closed-chain!)))
+      (cond ((b-first? x) x)
+            ((= k 40) (assertion-violation 'completion-gate "no store with the order the row needs"))
+            (else (loop (+ k 1)))))))
+(define v1 (closed-chain-b-first!))
+(want "CG-22 BUILT HERE: a chain closing on itself that holds two records of the request: each walked, whichever the evidence holds first"
+      (map (lambda (es) (list-sort string<? (record-successors (car v1) (car m4-after) '() es)))
+           (list (list-ref v1 4) (reverse (list-ref v1 4))))
+      (let ((both (list-sort string<? (list (car (cadr v1)) (car (caddr v1)))))) (list both both)))
+(want "CG-22s and the request sent there: unknown, the stretch on the first of them named, nothing written"
+      (list (list-ref v1 3) (quietly (car v1) m4-after))
+      (let ((stretch (list (car (cadr v1)) 1 4)))
+        (list (list stretch) (list (list 'error 'unknown (list 'range-overlaps stretch)) #t))))
 (set! entries two)
 
 ;; ---- CG-17: a determination's writer is not a record's ------------------------------------

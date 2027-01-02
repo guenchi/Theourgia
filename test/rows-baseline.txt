@@ -28,7 +28,7 @@ commit-consumes 25 28 532f3447c3e92facc178d611f123f25a
 commit-premises 93 97 89ef651da154bec2f6e393353f3a90dc
 commit-text-mode 15 19 5951caa0b512015ff268e0634ab69d23
 commitments-verb 64 68 0dd824c6e0c34c035e3efe325aa8a7ad
-completion-gate 31 36 f5492002e0157b4579ba2c9f0360abe4
+completion-gate 35 40 31fb93c3c13085ae986aa0f92fddac68
 completion-shapes 6 10 271c3c596926806644424a77b8d18c4e
 completion-stale 233 236 cce2faf4df27e6dc5908e9e5e0a52209
 condition-render 11 18 3589d80b3cb5c989ee651f384ba1f41f

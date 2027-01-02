@@ -3501,6 +3501,10 @@
          (let ((next (retired-successor store w)))
            (cond
              ((not next) (list (reverse out) #f))
+             ;; a record that names as its successor something no writer
+             ;; can be called is one this walk cannot use
+             ((not (string? next))
+              (list (reverse out) (list 'retirement-unreadable w)))
              ((member next seen)
               (list (reverse out) (list 'retirement-cycle next)))
              (else (loop next (cons next out) (cons next seen)))))))))
@@ -3517,15 +3521,19 @@
   ;; depend on it; the one that leads to a write is asked again, on the
   ;; chain it is written along (completion-unreachable).
   ;;
-  ;; A writer already in the list is not walked: what follows it is there.
+  ;; EACH WRITER IS WALKED ONCE, and one that is in the list already is
+  ;; walked like any other. What follows it is in the list only when the
+  ;; chain it was met on ends: where a chain closes on itself, the walk
+  ;; from one of its writers leaves out that writer, and only the walk from
+  ;; another names it.
   (define (record-successors store cursor-writer from-cursor evidence)
-    (let loop ((es (request-records evidence)) (out from-cursor))
+    (let loop ((es (request-records evidence)) (walked (list cursor-writer)) (out from-cursor))
       (if (null? es)
           out
           (let ((w (car (ev-event (car es)))))
-            (loop (cdr es)
-                  (if (or (string=? w cursor-writer) (member w out))
-                      out
+            (if (member w walked)
+                (loop (cdr es) walked out)
+                (loop (cdr es) (cons w walked)
                       (append out (filter (lambda (x) (not (member x out)))
                                           (car (store-successors store w))))))))))
 
@@ -4154,7 +4162,7 @@
           ;; ON-PLAN, when given: called, when this request COMPLETES a
           ;; persisted plan, with the events ((<writer> . <seq>) ...) of
           ;; every record of it an earlier attempt wrote, the plan's and its
-          ;; members' (the complete verdict's last element), so the caller
+          ;; members' (the complete verdict's sixth element), so the caller
           ;; knows they are its own (working.sc's behind; commit-behind CB-4,
           ;; CB-6). Handed back lexically, not through a parameter.
           (on-plan (and (> (length rest) 5) (list-ref rest 5)))
