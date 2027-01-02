@@ -3083,6 +3083,11 @@
            (and s e (cons s e))))
         (else (loop (+ i 1))))))
 
+  ;; THE WRITER IS A WRITER ID, by the rule that lists a store's writers
+  ;; (log.sc writer-id?), or the cursor is malformed. Any other text is no
+  ;; writer's name, and below this point it would be read as a path and compared
+  ;; as a name: "../writers/<w>" led to <w>'s directory and equalled no writer,
+  ;; so a request refused under <w> ran under that spelling.
   (define (parse-after text)
     (let loop ((i 0))
       (cond
@@ -3090,6 +3095,6 @@
         ((char=? (string-ref text i) #\:)
          (let ((w (substring text 0 i))
                (n (count-argument (substring text (+ i 1) (string-length text)))))
-           (if (and n (> (string-length w) 0)) (cons w n) 'malformed)))
+           (if (and n (writer-id? w)) (cons w n) 'malformed)))
         (else (loop (+ i 1))))))
 )

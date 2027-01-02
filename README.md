@@ -4318,7 +4318,8 @@ retrying a request sends the cursor it sent the first time.
 
 **The cursor is `--cursor <writer>:<sequence>`** and is parsed by shape.
 Anything else — no colon, an empty or non-numeric sequence — is `(error
-bad-request malformed-cursor)` (so is an empty writer, or a sequence of more than 18 digits). It is spelled `--cursor` and not `--after`
+bad-request malformed-cursor)` (so is a writer that is not a writer id -- eight
+characters, each `0`-`9` or `a`-`z` -- or a sequence of more than 18 digits). It is spelled `--cursor` and not `--after`
 because `--after` already names the sibling a new block is placed behind, on
 `insert` and `move`; one spelling cannot carry both, because the dispatcher
 must consume the retry cursor before any verb sees its arguments. A request id is 1 to 64 characters of `[A-Za-z0-9._-]`; any other id is `(error bad-request

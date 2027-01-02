@@ -98,7 +98,7 @@
           transcript-covered transcript-ending replay-scan transcript-extend
           atomic-write! atomic-write-scratch!
           segment-file-name segment-file-number
-          store-writers writer-directory retired-successor retired-of
+          store-writers writer-id? writer-directory retired-successor retired-of
           store-state-snapshot snapshot-current-segments segment-shrank? segment-version-now
           segment-version-readable?
           log-append-guard!
