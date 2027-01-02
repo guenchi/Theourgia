@@ -44,6 +44,7 @@
 ;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
 ;; checked before any shell command is built from them.
 (include "expected.ss")
+(include "own-record.ss")
 
 (define bad 0)
 (define rows 0)
@@ -629,7 +630,7 @@
 
 ;; ---- forged plans: K14's fabricated plans, K19 ------------------------------------
 ;;
-;; A PLAN NO PRODUCER WRITES, published under the identity a later
+;; A PLAN NO PRODUCER WRITES, appended under the identity a later
 ;; `working-commit!` computes, so the retry takes the completion path
 ;; (as w4-plan-crash's mismatch-store does). Its premises are the store's
 ;; applied cut, as a real plan's are.
@@ -647,10 +648,8 @@
          (args (cons w (list (string-append M "\x0;" real))))
          (fp (request-fingerprint "test" 'commit args after))
          (plan (append (list 'plan "MM" fp after entries) (if consumes (list consumes) '())))
-         (actor (list "test" (cons w "MM") 'plan fp #f after))
-         (frame (encode-record 1 1789000000005 actor (reduce-applied-cut (state st)) (storable-encode plan))))
-    (log-publish! (car st) "forged00" 1 frame (segment-sha frame))
-    (cons "forged00" 1)))
+         (actor (list "test" (cons w "MM") 'plan fp #f after)))
+    (append-own-record! (car st) actor (reduce-applied-cut (state st)) plan)))
 (define (forged-retry f)
   (let ((st (list-ref f 0)))
     (working-commit! (car st) (cdr st) (list (list-ref f 1)) "test"

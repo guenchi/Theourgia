@@ -25,12 +25,12 @@ closures 33 41 461b25c48c6ca14746bcc71a50d74be3
 code-symbols-import 21 30 39cd496d3acc2e88223c1ebdd8bff306
 commit-behind 7 18 1c0f6a6dd2a6e8a5bc4918d5a6894431
 commit-consumes 25 28 532f3447c3e92facc178d611f123f25a
-commit-premises 93 97 1e73feae10d2d6d53b57564274eea030
+commit-premises 93 97 89ef651da154bec2f6e393353f3a90dc
 commit-text-mode 15 19 5951caa0b512015ff268e0634ab69d23
 commitments-verb 64 68 0dd824c6e0c34c035e3efe325aa8a7ad
-completion-gate 30 35 6559d36f78690f1b4dbae687fdbb7649
+completion-gate 31 36 f5492002e0157b4579ba2c9f0360abe4
 completion-shapes 6 10 271c3c596926806644424a77b8d18c4e
-completion-stale 233 236 d915f19c87dd8ae87de7357ce2048c0c
+completion-stale 233 236 cce2faf4df27e6dc5908e9e5e0a52209
 condition-render 11 18 3589d80b3cb5c989ee651f384ba1f41f
 consumes-shape 3 10 12b8bcaf9d7be2ef5aeb19389e36ec76
 consumption-index 64 67 6047f2952043379e4d3fa48ab352ca78
@@ -49,7 +49,7 @@ daemon-link-gate 38 41 cea34b20543f41532539d2f004f9967b
 daemon-namespace 118 122 45e42b05063dbf4132e050c4c19dd55f
 daemon-session 27 37 22117a6ad5e6857c972df4e3dae2e838
 daemon-socket 13 19 f6663965995dbda9ad87f1c7c440a5cd
-datum-completion 3 7 5ef1f32b77ac02113d66eb65ae4a8fa6
+datum-completion 3 7 063aa3c9ccfb0384814086f9e12d007f
 datum-draft 36 40 5f3b79585036222132e468b6dcb62a7b
 datum-import - 82 69599dffb64acb0a1c34ab2d867ab237
 datum-self 18 106 fe5bd305d481ab904eb4e94a8bd59218
@@ -154,7 +154,7 @@ path-fd-stat 4 8 859fd99cb86dfe0f090eac3679360f3b
 path-holders 27 44 4a553284c4fbaca8d195c00aff7306ac
 pin-store 8 14 d9184dea63ea034251a98e9568751894
 plan-completion 13 16 3f65fca7408d0687301fa6d0ea35de96
-plan-members 5 10 f1228c518218b81777d2116558294862
+plan-members 5 10 901b0d4f035b9d142e5b2c0c0c5e463b
 platform-rows 49 53 5dc19d22a3842ad3d32c05cc3556e0ca
 position 6 12 9a179b92cb953f74ac73dd05025927c7
 project-template 75 80 b75e8a3b438c8c909e310218d6cc2984
@@ -243,7 +243,7 @@ verify-guard - 3 0fc686c1fcbbdc235de7a93f53c82093
 verify-l4 - 14 9676df0f5ab614725215d746d2a76fd9
 view-fields 15 18 8011d458a22bda77e968c22ed16604a2
 view-rpc 24 27 d80b073409241cfede8e49f46cedd937
-w4-plan-crash 13 17 df71f9b5053500d4d6a424e684fba2f4
+w4-plan-crash 13 17 80376237d361cb8a50b083d2502cff0d
 working-files-view 25 28 bf774bd07898ee56f73187adbdbb8164
 working-projection - 33 dc0cc78c42d76a3bd657053953141bc3
 working-reads-create-nothing 13 16 e3fd6de2de4807ae0d0cf45809495425

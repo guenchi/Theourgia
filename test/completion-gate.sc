@@ -32,13 +32,15 @@
 ;;   CG-11, 12, 16-19 the writers the range test looks along: those of every
 ;;                    record's chain, as far as each can be read
 ;;   CG-13, 14, 20    a chain that cannot be read; a session with no view
+;;   CG-21            a plan published under a writer no store owns
 ;; The command line's own tests of a completion not asked the draft writer's
 ;; ownership question are ownership.sc's W8h and W8h2.
 (import (chezscheme)
         (only (theourgia rpc) rpc-dispatch)
-        (only (theourgia log) registry-path store-writers segment-file-name
+        (only (theourgia log) registry-path store-writers segment-file-name log-publish! segment-sha
               log-begin log-end! session-view session-append! session-commit! make-frame
               view-writer view-expect-seq view-revision view-epoch)
+        (only (theourgia wire) encode-record storable-encode)
         (only (theourgia reduce) reduce-applied-cut reduce-gates)
         (only (theourgia request) request-fingerprint)
         (only (theourgia store) open-and-reduce make-write-request request-verdict with-store-write
@@ -538,6 +540,21 @@
       (list (car (verdict q-st q-after)) (map (lambda (a) (list (car a) (cadr a))) (send-own q-st q-after q-w)))
       (list 'complete '((error no-view))))
 
-(unless (getenv "CG_KEEP") (sh "rm -rf " root))
+;; ---- CG-21: a plan published under a writer no store owns ------------------------------------
+;; the way records of elsewhere reach a store: a whole segment published under its writer's name
+(define r-st (copy! original))
+(define r-after (cons (owned-of r-st) 1))
+(checked "insert" (ask r-st 'insert "--title" "own" "--text" "own record"))
+(define r-plan (cons "nostore0" 1))
+(define r-frame
+  (encode-record 1 1789000000005 (list "test" (identity r-after) 'plan (fp r-after) #f r-after) (list e0)
+                 (storable-encode (list 'plan "R1" (fp r-after) r-after two))))
+(define r-published (car (log-publish! r-st (car r-plan) 1 r-frame (segment-sha r-frame))))
+(define r-next (next r-st))
+(want "CG-21 a plan published under a writer no store owns, its cursor on this store's own writer: refused, the plan named, nothing written"
+      (list r-published (quietly r-st r-after))
+      (list 'published (list (refusal r-plan r-next r-plan '()) #t)))
+
+(sh "rm -rf " root)
 (printf "\n~a failures\nrows: ~a\ncompletion-gate complete\n" bad rows-run)
 (exit (if (= bad 0) 0 1))

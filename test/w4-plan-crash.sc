@@ -46,6 +46,7 @@
 ;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
 ;; checked before any shell command is built from them.
 (include "expected.ss")
+(include "own-record.ss")
 
 (define bad 0)
 (define rows 0)
@@ -235,17 +236,11 @@
                                              (if bytes? (string->utf8 text-frozen) text-frozen))))
                          (list 'consumes w (list (list block named based-on cut)))))
              (actor (list who (cons w "MM") 'plan fp #f after))
-             ;; PUBLISHED AS ANOTHER WRITER'S RECORD. A request's
-             ;; identity is (cursor-writer . req-id), which the ACTOR
-             ;; carries -- the record may sit in any writer's stream.
-             ;; Publishing it into this store's own stream, where it
-             ;; already has records, is refused as unverifiable.
 ;; ITS PREMISES ARE THE STORE'S APPLIED CUT, as a real plan's are
              ;; (every record names the whole applied cut). With none, the
              ;; plan's causal cut is empty and every record of the store lies
              ;; outside it, which a completion reads as written since.
-             (frame (encode-record 1 1789000000005 actor (reduce-applied-cut (open-and-reduce d)) (storable-encode plan))))
-        (log-publish! d "forged00" 1 frame (segment-sha frame))
+             (event (append-own-record! d actor (reduce-applied-cut (open-and-reduce d)) plan)))
         (list d block w after real)))))
 
 ;; (a) the names disagree: the completion must refuse.

@@ -32,6 +32,7 @@
 ;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
 ;; checked before any shell command is built from them.
 (include "expected.ss")
+(include "own-record.ss")
 
 (define bad 0)
 (define rows 0)
@@ -102,19 +103,16 @@
 (define after (list-ref a0 5))
 ;; A commit plan consuming BLOCK at VERSION, whose one member sets BLOCK's
 ;; src to TEXT inside an expect wrapper at the block's current hash. -> the
-;; publish answer's head and the version.
-(define (forge-plan! req block text version stream)
+;; writer it was appended on.
+(define (forge-plan! req block text version)
   (let* ((s (state))
          (hash (block-hash s block))
          (cut (reduce-applied-cut s))
          (fingerprint (commit-fingerprint who after block version))
          (payload (list 'plan req fingerprint after
                         (list (list 0 'expect hash (list 'set block 'src text)))
-                        (list 'consumes writer (list (list block version hash cut)))))
-         (record (encode-record 1 1789000000008
-                                (list who (request-identity after req) 'plan fingerprint (list-ref a0 4) after)
-                                cut (storable-encode payload))))
-    (car (log-publish! store stream 1 record (segment-sha record)))))
+                        (list 'consumes writer (list (list block version hash cut))))))
+    (car (append-own-record! store (list who (request-identity after req) 'plan fingerprint (list-ref a0 4) after) cut payload))))
 (define (retry req block version)
   (call 'commit block "--req" req "--cursor" cursor "--working-version" (string-append block "=" version)))
 
@@ -122,9 +120,9 @@
 (define (version-of text block)
   (let ((s (state))) (draft-version (string->utf8 text) (block-hash s block) (reduce-applied-cut s))))
 (define p-version (version-of "the text the version names" P))
-(want "PM-SETUP the plan for P publishes: its member says another text than the version names"
-      (forge-plan! "R8" P "a text the version does not name" p-version "planzzz8")
-      'published)
+(want "PM-SETUP the plan for P is appended: its member says another text than the version names"
+      (forge-plan! "R8" P "a text the version does not name" p-version)
+      writer)
 (define p-retry (retry "R8" P p-version))
 (printf "PM-1 reading: ~s\n" p-retry)
 (want "PM-1 completing it is refused consumes-version-mismatch, naming P, and P keeps its text"
@@ -134,9 +132,9 @@
 ;; ---- TWIN: a wrapped member whose text the version names completes ----
 (define q-text "the text the plan sets")
 (define q-version (version-of q-text Q))
-(want "PM-SETUP the plan for Q publishes: its member's text is the one the version names"
-      (forge-plan! "R9" Q q-text q-version "planzzz9")
-      'published)
+(want "PM-SETUP the plan for Q is appended: its member's text is the one the version names"
+      (forge-plan! "R9" Q q-text q-version)
+      writer)
 (define q-retry (retry "R9" Q q-version))
 (printf "PM-2 reading: ~s\n" q-retry)
 (want "PM-2 TWIN: completing it writes the member: Q holds the text"

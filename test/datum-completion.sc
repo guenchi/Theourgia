@@ -34,6 +34,7 @@
 ;; THE SHELL-PATH GUARD (expected.ss): the paths this file takes from outside are
 ;; checked before any shell command is built from them.
 (include "expected.ss")
+(include "own-record.ss")
 
 (define bad 0)
 (define rows 0)
@@ -119,15 +120,13 @@
 ;; nothing changed since. A record with none would have only itself in its
 ;; past, and the completion would be refused stale before resolve.
 (define plan-deps (reduce-applied-cut (state)))
-(define plan-record
-  (encode-record 1 1789000000007 (list who (request-identity after "R7") 'plan fingerprint (list-ref a0 4) after)
-                 plan-deps (storable-encode plan-payload)))
-(want "DC-SETUP the forged plan's past holds every writer of the store, it publishes, and D holds no src"
+(want "DC-SETUP the forged plan's past holds every writer of the store, it is appended, and D holds no src"
       (let* ((covers (and (pair? plan-deps) (assoc writer plan-deps) #t))
-             (published (car (log-publish! store "planzzzz" 1 plan-record (segment-sha plan-record))))
+             (event (append-own-record! store (list who (request-identity after "R7") 'plan fingerprint (list-ref a0 4) after)
+                                        plan-deps plan-payload))
              (d-src (src D)))
-        (list covers published d-src))
-      '(#t published #f))
+        (list covers (car event) d-src))
+      (list #t writer #f))
 
 ;; ---- the retry completes it: resolve refuses the member ----
 (define retry (call 'commit D "--req" "R7" "--cursor" cursor "--working-version" (string-append D "=" version)))
