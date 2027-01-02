@@ -370,41 +370,136 @@
 ;; ---- P-7 a socket path that cannot fit --------------------------------------
 ;;
 ;; NEVER: A PATH THAT WILL NOT FIT IS AN ANSWER, NOT AN EXCEPTION. `sun_path`
-;; holds 104 bytes; `sockaddr-un` refuses a longer one, correctly and
-;; loudly -- but by raising, and nothing above caught it. A run root long
-;; enough ended the program with
+;; holds 104 bytes on macOS and FreeBSD; `sockaddr-un` refuses a longer one,
+;; correctly and loudly -- but by raising, and nothing above caught it. A run
+;; root long enough ended the program with
 ;; `Exception in sockaddr-un: ...` on stderr, no answer, and status 255.
 ;; This program's whole contract is that stdout carries the answer and the
 ;; exit code is the verdict; a raw condition is neither.
 ;;
-;; NOTE: AND IT IS `socket-path-too-long`, NOT `transport-unknown`. Nothing
-;; was sent, so the outcome is not unknown -- it is known, and it is that
-;; the request did not happen.
+;; AND WHICH ANSWER IS DECIDED BY WHAT IS AT THE PATH. Nothing there: nobody is
+;; listening, as a connect to a short path says of one that is absent, and a
+;; plain command is answered in process. Anything there, or a path that cannot
+;; be asked about: a daemon may be listening, reached by a shorter spelling of
+;; the same directory, so the request is refused `socket-path-too-long` -- NOT
+;; `transport-unknown`: nothing was sent, and the outcome is known.
+;;
+;; long-run IS A LINK to the short directory near-run, made by the rows that need
+;; one: the two spell one directory, and a daemon started under near-run is at
+;; the path long-run spells.
 (define long-run
   (string-append here "/"
                  (let build ((n 116) (out "")) (if (zero? n) out (build (- n 1) (string-append out "r"))))))
+(define near-run (string-append sock-here "/near"))
+(define long-store (string-append here "/long-store"))
+(define (at-run run) (string-append "THEOURGIA_RUN=" run " "))
+(define (long-client args) (client (at-run long-run) (string-append args " --store " long-store " --wire")))
+(define (near-client args) (client (at-run near-run) (string-append args " --store " long-store " --wire")))
+;; -> how many blocks the store holds, asked in process
+(define (long-store-blocks)
+  (let ((text (out-of (client "THEOURGIA_LOCAL=1 " (string-append "outline --store " long-store " --wire")))))
+    (let loop ((i 0) (n 0))
+      (if (> (+ i 5) (string-length text)) n
+          (loop (+ i 1) (if (string=? (substring text i (+ i 5)) "LONG-") (+ n 1) n))))))
+;; A REFUSAL FOR THE PATH: its name, both its numbers, 75, and never "unknown"
+(define (path-refusal r)
+  (list (rc-of r)
+        (if (contains? (out-of r) "(error socket-path-too-long") 'named (list 'stdout (out-of r)))
+        (and (contains? (out-of r) "(length ") (contains? (out-of r) "(max "))
+        (if (contains? (out-of r) "transport-unknown") 'CALLED-IT-UNKNOWN 'not-unknown)))
+(define refused-for-the-path '(75 named #t not-unknown))
 
-(define too-long-run
-  (run! "../theourgia.sc"
-        (string-append "THEOURGIA_RUN=" long-run " ")
-        (string-append "outline --store " store " --wire")))
+(system (string-append "mkdir -p " near-run))
+(client "THEOURGIA_LOCAL=1 " (string-append "init --store " long-store))
+(client "THEOURGIA_LOCAL=1 " (string-append "insert --title LONG-one --store " long-store " --wire"))
 
-(want "P-7 a socket path over the limit is refused, in an answer"
-      (list (if (contains? (out-of too-long-run) "(error socket-path-too-long") 'named
-                (list 'stdout (out-of too-long-run)))
-            (if (contains? (out-of too-long-run) "transport-unknown") 'CALLED-IT-UNKNOWN 'not-unknown))
-      '(named not-unknown))
+(define long-read (long-client "outline"))
+(define long-write (long-client "insert --title LONG-two"))
+(want "P-7 a socket path over the limit with nothing at it: a read and a write are answered in process, and no daemon is started"
+      (list (rc-of long-read) (or (contains? (out-of long-read) "LONG-one") (out-of long-read))
+            (rc-of long-write) (or (contains? (out-of long-write) "(ok (events") (out-of long-write))
+            (long-store-blocks) (alive-under long-store))
+      '(0 #t 0 #t 2 "0"))
+(want "P-7 TWIN: a stream verb there is refused for the path as before: a stream needs a daemon, and none can be started at it"
+      (path-refusal (client (at-run long-run) (string-append "subscribe changes 0 --store " long-store)))
+      refused-for-the-path)
 
-(want "P-7 and it carries the numbers that explain it"
-      (if (and (contains? (out-of too-long-run) "(length ")
-               (contains? (out-of too-long-run) "(max 104)"))
-          'both-numbers
-          (list 'said (out-of too-long-run)))
-      'both-numbers)
+;; THE SHELL starts a daemon when it finds none, and none can be started at such
+;; a path. -> the line that answers its tools/call
+(define (shell-call tag)
+  (let ((in (string-append here "/" tag ".in")) (out (string-append here "/" tag ".out")))
+    (call-with-output-file in
+      (lambda (p)
+        (for-each (lambda (l) (put-string p l) (newline p))
+          '("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"probe\",\"version\":\"1\"}}}"
+            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"theourgia_outline\",\"arguments\":{\"argv\":[]}}}"))))
+    (system (string-append (env-prefix (at-run long-run)) " scheme --script ../mcp/server.sc --store " long-store
+                           " < " in " > " out " 2> " out ".err"))
+    (or (find (lambda (l) (contains? l "\"id\":2,")) (text-lines (file-text out))) 'no-answer)))
+(define (text-lines t)
+  (let loop ((i 0) (from 0) (acc '()))
+    (cond ((= i (string-length t)) (reverse (if (> i from) (cons (substring t from i) acc) acc)))
+          ((char=? (string-ref t i) #\newline) (loop (+ i 1) (+ i 1) (cons (substring t from i) acc)))
+          (else (loop (+ i 1) from acc)))))
+;; -> (<form> <names the path's refusal>), the line itself when it has neither form
+(define (shell-form line)
+  (cond ((not (string? line)) line)
+        ((contains? line "\"isError\":true") (list 'tool-result (contains? line "socket-path-too-long")))
+        ((contains? line "-32603") (list 'not-sent (contains? line "socket-path-too-long")))
+        (else line)))
+(define shell-at-nothing (shell-form (shell-call "shell-nothing")))
+(want "P-7 the MCP shell with nothing at the path: the start it then tries is refused for the path, a tool result with the refusal; no daemon"
+      (list shell-at-nothing (alive-under long-store))
+      '((tool-result #t) "0"))
 
-(want "P-7 and it exits 75 rather than dying"
-      (if (= 255 (rc-of too-long-run)) 'DIED (rc-of too-long-run))
-      75)
+;; SOMETHING AT THE PATH. First a daemon, started under the short spelling.
+(system (string-append "ln -s " near-run " " long-run))
+(define near-socket (serve-for! here long-store #f (env-prefix (at-run near-run))))
+(define blocks-before (long-store-blocks))
+(define beside-read (long-client "outline"))
+(define beside-write (long-client "insert --title LONG-three"))
+(define beside-blocks (long-store-blocks))
+(define near-read (near-client "outline"))
+(want "P-7 a daemon is at the path under a shorter spelling: a read and a write under the long one are refused for the path, nothing written; the short one is answered"
+      (list (string? near-socket) (alive-under long-store) (path-refusal beside-read) (path-refusal beside-write) (- beside-blocks blocks-before)
+            (rc-of near-read) (contains? (out-of near-read) "LONG-one"))
+      (list #t "1" refused-for-the-path refused-for-the-path 0 0 #t))
+(system (string-append "pkill -f 'serve " long-store "' 2>/dev/null"))
+(let wait ((n 0))
+  (unless (or (string=? (alive-under long-store) "0") (>= n 100)) (system "sleep 0.1") (wait (+ n 1))))
+
+;; Then what is no daemon: a plain file, and a link that leads nowhere, which is
+;; absent to a connect under a short path and is absent here.
+(define entry (if (string? near-socket) near-socket (string-append here "/no-socket-path")))
+(system (string-append "rm -rf " entry " " entry ".d && echo stale > " entry))
+(want "P-7 a plain file at the path: refused for the path"
+      (path-refusal (long-client "outline"))
+      refused-for-the-path)
+(define shell-at-entry (shell-form (shell-call "shell-entry")))
+(want "P-7 TWIN: the MCP shell with an entry at the path: the request is not sent, as before; no daemon"
+      (list shell-at-entry (alive-under long-store))
+      '((not-sent #t) "0"))
+(system (string-append "rm -f " entry " && ln -s " entry ".nowhere " entry))
+(define dangling-read (long-client "outline"))
+(want "P-7 a link that leads nowhere at the path: answered in process, as under a short path"
+      (list (rc-of dangling-read) (contains? (out-of dangling-read) "LONG-one")
+            (let ((r (near-client "outline"))) (list (rc-of r) (contains? (out-of r) "LONG-one"))))
+      '(0 #t (0 #t)))
+
+;; A PATH THAT CANNOT BE ASKED ABOUT: its directory is not searchable. A process
+;; that may search any directory (root) cannot make this state, so the row asks
+;; first whether the directory refuses this one.
+(system (string-append "rm -f " entry))
+(define entry-dir
+  (let loop ((i (- (string-length entry) 1))) (if (char=? (string-ref entry i) #\/) (substring entry 0 i) (loop (- i 1)))))
+(system (string-append "chmod 000 " entry-dir))
+(if (zero? (system (string-append "ls " entry-dir "/. > /dev/null 2>&1")))
+    (printf "SKIP P-7 a directory that cannot be searched: this process searches one of mode 000 (run it as an ordinary user)\n")
+    (want "P-7 the directory of the path cannot be searched: what is there is not known, refused for the path"
+          (path-refusal (long-client "outline"))
+          refused-for-the-path))
+(system (string-append "chmod 700 " entry-dir))
 
 ;; ---- P-8 a store that is not there -----------------------------------------
 ;;
