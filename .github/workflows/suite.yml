@@ -283,8 +283,12 @@ jobs:
           # and no finding, grep would answer for it as for a finding. With three
           # or more long commands the cut can take the line with the pids; the
           # last two commands stay, each with its own pid, where no long finding
-          # follows them. The log is read by grep and not by awk, so that one
-          # with a NUL answers as in the other readings.
+          # follows them. A command the runner prints over more lines than one is
+          # carried to its first. What follows is read as any line is: one of the
+          # same shape passes for one more process, one of two capitals for a
+          # finding, and from the first line not of the shape on, the commands
+          # below are not carried. The log is read by grep and not by awk, so
+          # that one with a NUL answers as in the other readings.
           shape='^[A-Z][A-Z]'
           if LC_ALL=C grep -q '^LEAKED-PROCESSES: ' suite.log; then shape='^([A-Z][A-Z]|  [0-9]+ )'; fi
           found=$(LC_ALL=C grep -nE "$shape" suite.log | LC_ALL=C awk '
