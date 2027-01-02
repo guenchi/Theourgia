@@ -395,12 +395,10 @@
 (define (at-run run) (string-append "THEOURGIA_RUN=" run " "))
 (define (long-client args) (client (at-run long-run) (string-append args " --store " long-store " --wire")))
 (define (near-client args) (client (at-run near-run) (string-append args " --store " long-store " --wire")))
-;; -> how many blocks the store holds, asked in process
-(define (long-store-blocks)
+;; -> which of the rows' three titles the store holds, asked in process
+(define (long-store-titles)
   (let ((text (out-of (client "THEOURGIA_LOCAL=1 " (string-append "outline --store " long-store " --wire")))))
-    (let loop ((i 0) (n 0))
-      (if (> (+ i 5) (string-length text)) n
-          (loop (+ i 1) (if (string=? (substring text i (+ i 5)) "LONG-") (+ n 1) n))))))
+    (filter (lambda (t) (contains? text t)) '("LONG-one" "LONG-two" "LONG-three"))))
 ;; A REFUSAL FOR THE PATH: its name, both its numbers, 75, and never "unknown"
 (define (path-refusal r)
   (list (rc-of r)
@@ -418,8 +416,8 @@
 (want "P-7 a socket path over the limit with nothing at it: a read and a write are answered in process, and no daemon is started"
       (list (rc-of long-read) (or (contains? (out-of long-read) "LONG-one") (out-of long-read))
             (rc-of long-write) (or (contains? (out-of long-write) "(ok (events") (out-of long-write))
-            (long-store-blocks) (alive-under long-store))
-      '(0 #t 0 #t 2 "0"))
+            (long-store-titles) (alive-under long-store))
+      '(0 #t 0 #t ("LONG-one" "LONG-two") "0"))
 (want "P-7 TWIN: a stream verb there is refused for the path as before: a stream needs a daemon, and none can be started at it"
       (path-refusal (client (at-run long-run) (string-append "subscribe changes 0 --store " long-store)))
       refused-for-the-path)
@@ -485,15 +483,15 @@
 ;; SOMETHING AT THE PATH. First a daemon, started under the short spelling.
 (system (string-append "ln -s " near-run " " long-run))
 (define near-socket (serve-for! here long-store #f (env-prefix (at-run near-run))))
-(define blocks-before (long-store-blocks))
+(define titles-before (long-store-titles))
 (define beside-read (long-client "outline"))
 (define beside-write (long-client "insert --title LONG-three"))
-(define beside-blocks (long-store-blocks))
+(define titles-beside (long-store-titles))
 (define near-read (near-client "outline"))
 (want "P-7 a daemon is at the path under a shorter spelling: a read and a write under the long one are refused for the path, nothing written; the short one is answered"
-      (list (string? near-socket) (alive-under long-store) (path-refusal beside-read) (path-refusal beside-write) (- beside-blocks blocks-before)
+      (list (string? near-socket) (alive-under long-store) (path-refusal beside-read) (path-refusal beside-write) (equal? titles-beside titles-before)
             (rc-of near-read) (contains? (out-of near-read) "LONG-one"))
-      (list #t "1" refused-for-the-path refused-for-the-path 0 0 #t))
+      (list #t "1" refused-for-the-path refused-for-the-path #t 0 #t))
 (system (string-append "pkill -f 'serve " long-store "' 2>/dev/null"))
 (let wait ((n 0))
   (unless (or (string=? (alive-under long-store) "0") (>= n 100)) (system "sleep 0.1") (wait (+ n 1))))
