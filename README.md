@@ -4346,7 +4346,7 @@ abbreviated as `...`. An RPC `batch` answer is wrapped once more, as
 | `(error req-mismatch ...)` | that id already names a **different** request. No record was appended. |
 | `(error cursor-unreachable (after (<writer> . <seq>)) (writing ...))` | the cursor names a position the record could not have been written at, so the store cannot reason about where the request would have landed. |
 | `(error resolved-executed ...)` | an operator has recorded a determination for this request, and it says the work was done. |
-| `(error unknown <why>)` | the store cannot tell whether the request ran. It never guesses. |
+| `(error unknown <why> ...)` | the store cannot tell whether the request ran. It never guesses. A further clause can stand beside the reason. |
 | `(error partial (applied <k>) (next <k>) (present (<i> ...)))` | a tracked batch, sent again: its first `k` items are on disk and the rest is not in the store's history; see [`batch`](#batch). No record was appended. |
 | `(error planned (applied 0) (next 0) (present ()))` | the same with no item on disk: only the batch's receipt. |
 | `(error not-written reserved-not-written (sequence <n>))` | the append was reserved and nothing reached the log. Sending the request again runs it. |
@@ -4354,7 +4354,7 @@ abbreviated as `...`. An RPC `batch` answer is wrapped once more, as
 | `(error internal (reason "<message>") ...)` | a verb raised a condition no handler of its own answered; the dispatch answers it with the condition's message instead of failing. A verb that raises an `(error ...)` datum is answered with that datum. |
 
 `unknown` says why, and the reason is something an operator can act on. The reasons
-fall into four families, and this is not the whole list — the store adds a reason
+fall into five families, and this is not the whole list — the store adds a reason
 wherever it finds a new way to be unsure:
 
 - **history in doubt** — `(range-overlaps (<writer> <from> <to>))`: a stretch the
@@ -4380,6 +4380,14 @@ wherever it finds a new way to be unsure:
   . <seq>)))`: item `k` is not on disk, and the position the batch's receipt
   declared for it is past the history the store can validate, so nothing there says
   whether the item was once written (see [`batch`](#batch)).
+- **a determination the store cannot count** — `(resolution-not-counted
+  (<placement> <event>) ...)`: an operator's determination about this request was
+  found where the store cannot count it, and counting it, or some of them, would
+  change the answer. Each is named with its place: `incoming`, `damaged`,
+  `unlisted`, `quarantined`, `index-evidence-missing`, or `undelivered` for one in
+  the history the store holds and has not applied. When the request would be
+  unknown without them as well, this clause stands beside that reason. More than
+  six of them are not weighed, and the answer is unknown.
 
 A store that answered `ok` to any of these would be guessing, and the whole point
 of holding a request id is to not have to.
@@ -4633,7 +4641,9 @@ bound.
 The cost is real and it is one-directional. A request whose cursor falls in such
 a stretch is answered `unknown` every time it is sent, and an operator's
 `not-executed` resolution cannot release it, because a resolution may only exempt
-a stretch with a top and this one has none. It does not block a replay when
+a stretch with a top and this one has none. (A resolution counts once it is
+delivered, and only for the request it targets; one the store cannot count can
+only hold an answer at `unknown`.) It does not block a replay when
 matching evidence exists, and it does not affect a request on the writer that
 succeeded the retired one. Stores created from this version forward never produce
 the older form.
