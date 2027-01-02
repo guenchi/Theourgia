@@ -86,9 +86,10 @@
 ;;         the calibration probes it made. A judged verb takes nine readings
 ;;         in three rounds, or eighteen in six where its first verdict was not
 ;;         green, after at least one probe, its R the machine's and not
-;;         pinned (each R tried is two probes); under the switch export-code, changed-files and outline
-;;         take three readings in one round of R 1, with no probe. Its reading
-;;         prints each verb's clock, and for a user-CPU clock both shares.
+;;         pinned (each R tried is two probes); under the switch export-code,
+;;         changed-files and outline take three readings in one round of R 1,
+;;         with no probe. Its reading prints each verb's clock, and for a
+;;         user-CPU clock both shares.
 ;;   GR-1c the verdict follows the judged share: a stand-in verb on a stand-in
 ;;         clock, judged through the verdict export-code's row uses with a
 ;;         user-CPU clock choice, whose system share grows ten times for
@@ -108,10 +109,11 @@
 ;;         for the verdict is of all six; (e) two sets each over the bound, a
 ;;         different arm slow in each, are green together. And the unreadable
 ;;         verdict: (f) an empty arm over the small one in all six; (g) a net
-;;         of 1 under an empty arm of 200; (h) a net of 50, unreadable and not
+;;         of 1 over an empty arm of 200; (h) a net of 50, unreadable and not
 ;;         red; (i) a net of 99 is unreadable and one of 100 is judged; (j) a
 ;;         first set unreadable and the six readable, green after eighteen;
-;;         (k) the lines an unreadable row is said by.
+;;         (k) the lines an unreadable row is said by; and a large arm under
+;;         the empty one, a ratio under 0 and not a floored one.
 ;;   GR-1f the edge of the first statement above, a true ratio of 4 and a net
 ;;         of 200, 7/13 of it 107 and 9/13: the small arm 107 above its cost in
 ;;         every reading is red, 108 is green. The second is the case the
