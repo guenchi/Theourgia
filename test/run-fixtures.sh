@@ -588,7 +588,8 @@ shell_safe() {
   case $2 in
     *[![:alnum:]/._-]*)
       held=$(printf '%s' "$2" | tr -d '[:alnum:]/._-' | cut -c1)
-      echo "REFUSING: $1 may use only letters, digits, / . - and _ (it holds '$held'): $2"
+      # printf, NOT echo: the value may hold a backslash, which echo may expand
+      printf "REFUSING: %s may use only letters, digits, / . - and _ (it holds '%s'): %s\n" "$1" "$held" "$2"
       exit 2 ;;
   esac
 }
@@ -713,7 +714,10 @@ count_leaks() {
     echo "real run root: $run_root_before before, $run_root_after after -- nothing added"
   fi
   # THE LEAKED LINE NAMES WHAT IT COUNTED, pids on the line and each command
-  # below it, so a reader can check them rather than trust a number.
+  # below it, so a reader can check them rather than trust a number. THE
+  # COMMAND IS PRINTED BY printf: ps spells a newline or a tab in it with a
+  # backslash, and this shell's echo may expand that, which broke one process
+  # into two lines or joined two into one.
   # THE TOKEN PATH TAKES EVERY RUN WITHOUT A USABLE COUNT OF ITS OWN: a probe
   # not finished, a probe child not owned at its end, or a by-name count
   # with no baseline. The by-name branch below is reached only with one.
@@ -728,7 +732,7 @@ count_leaks() {
       if [ -n "$left_pids" ]; then
         echo "LEAKED-PROCESSES: $left_pids -- processes carrying this run's token $token are still running"
         for p in $left_pids; do
-          echo "  $p $(bps -ww -o command= -p "$p" 2>/dev/null)"
+          printf '  %s %s\n' "$p" "$(bps -ww -o command= -p "$p" 2>/dev/null)"
         done
         leaked=1
       else
@@ -768,7 +772,7 @@ count_leaks() {
     elif [ -n "$left_pids" ]; then
       echo "LEAKED-PROCESSES: $left_pids -- processes carrying this run's token $token are still running"
       for p in $left_pids; do
-        echo "  $p $(bps -ww -o command= -p "$p" 2>/dev/null)"
+        printf '  %s %s\n' "$p" "$(bps -ww -o command= -p "$p" 2>/dev/null)"
       done
       leaked=1
     else
@@ -784,7 +788,7 @@ count_leaks() {
       left_pids=$(bpgrep -x scheme 2>/dev/null | tr '\n' ' ' | sed 's/ *$//')
       echo "LEAKED-PROCESSES: $left_pids -- scheme processes went from $schemes_before to $schemes_after, by name"
       for p in $left_pids; do
-        echo "  $p $(bps -ww -o command= -p "$p" 2>/dev/null)"
+        printf '  %s %s\n' "$p" "$(bps -ww -o command= -p "$p" 2>/dev/null)"
       done
       leaked=1
     else
