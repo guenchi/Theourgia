@@ -391,8 +391,8 @@
 ;; request is held though every subset would have given the one answer. These
 ;; rows say what the limit is, not that it is wanted.
 (define (numbered n sub) (map (lambda (k) (det (at A (+ 7 k)) 'incoming sub 'not-executed stretch)) (iota n)))
-(define (first-executed-and n)
-  (append (list plan-record (det (at B 30) 'valid-history 0 'executed stretch)) (numbered n 1)))
+(define first-executed (list plan-record (det (at B 30) 'valid-history 0 'executed stretch)))
+(define (first-executed-and n) (append first-executed (numbered n 1)))
 (want "RP-49 a plan with neither member, its first determined executed, and seven strays for its second: unknown, the seven named"
       (decide (first-executed-and 7)) (apply not-counted (strays-at 7 'incoming)))
 (want "RP-49b CONTROL: the same over six: resolved-executed for the first sub-operation"
@@ -405,6 +405,14 @@
       (of-two-over-the-stretch (numbered 6 0)) (list 'unknown (list 'range-overlaps stretch)))
 (want "RP-50c CONTROL: a stray for all beside the six: the stretch alone"
       (of-two-over-the-stretch (cons (no (at B 7) 'incoming) (numbered 6 0))) (list 'unknown (list 'range-overlaps stretch)))
+
+(define for-the-second (det (at A 8) 'damaged 1 'not-executed stretch))
+(want "RP-51 a stray executed superseding the first's, and a stray for the second that no subset reads, in either order: unknown, both named"
+      (both-ways (append first-executed (list (det (at B 31) 'incoming 0 'executed stretch (at B 30)) for-the-second)))
+      (twice (not-counted (list 'damaged (at A 8)) (list 'incoming (at B 31)))))
+(want "RP-51b CONTROL: without the stray that supersedes: resolved-executed for the first sub-operation"
+      (decide (append first-executed (list for-the-second)))
+      (list 'resolved-executed '(sub 0) (list 'event (at B 30))))
 
 ;; ---- what a resolution is to the request decided ------------------------------------------
 ;; A RESOLUTION THE REQUEST ITSELF WROTE is its record, and no determination

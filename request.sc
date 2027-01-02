@@ -312,10 +312,12 @@
   ;; stops before its index: at a reason in the request's own records, at the
   ;; range test of a request with no record and a given size, or, among the
   ;; missing sub-operations, at an earlier one that answers in every subset.
-  ;; Up to the bound that changes nothing, for every answer is equal. Above it
-  ;; the subsets are not asked, and the request is held where all of them
-  ;; agree: an unknown gains the strays' names, and a resolved-executed for the
-  ;; earlier sub-operation becomes an unknown.
+  ;; It changes no subset's answer, and it is still counted toward the bound
+  ;; and still named wherever strays are named. So above the bound a request
+  ;; may be held though every subset would have given the one answer: an
+  ;; unknown gains the strays' names, and a resolved-executed for the earlier
+  ;; sub-operation becomes an unknown. And where a stray that is read makes
+  ;; the answers differ, this one is named beside it.
   (define (countable-strays strays records plan-size countable)
     (define asks-of-subs? (and plan-size (not (memq (car countable) '(execute req-mismatch)))))
     (define present (if (and asks-of-subs? (pair? strays)) (present-indices records) '()))
