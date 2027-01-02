@@ -32,7 +32,7 @@
 ;;   CG-11, 12, 16-19 the writers the range test looks along: those of every
 ;;                    record's chain, as far as each can be read
 ;;   CG-22            a chain that closes on itself and holds two records
-;;   CG-13, 14, 20, 23
+;;   CG-13, 14, 20, 23, 24
 ;;                    a chain that cannot be read; a session with no view
 ;;   CG-21            a plan published under a writer no store owns
 ;; The command line's own tests of a completion not asked the draft writer's
@@ -435,10 +435,12 @@
 
 ;; ---- CG-23: a retirement record whose successor is no writer's name ------------------------
 ;; B's own record, whole and naming the number 42
-(define (numbered! st b c)
+;; F is given the successor the adopt wrote
+(define (rename-successor! st b f)
   (let* ((p (writer-path st b "retired.sexp")) (d (file-datum p)))
     (call-with-output-file p
-      (lambda (o) (write (map (lambda (x) (if (eq? (car x) 'successor) (list 'successor 42) x)) d) o) (newline o)) 'replace)))
+      (lambda (o) (write (map (lambda (x) (if (eq? (car x) 'successor) (list 'successor (f (cadr x))) x)) d) o) (newline o)) 'replace)))
+(define (numbered! st b c) (rename-successor! st b (lambda (w) 42)))
 (define i6 (spoiled! (lambda (st b) (put-member! st g-after g-plan 1 b)) numbered!))
 (define i7 (spoiled! (lambda (st b) (put-resolution! st g-after 1 'executed (list (car g-plan) 0 9))) numbered!))
 (define i8 (spoiled! (lambda (st b) #f) numbered!))
@@ -449,6 +451,38 @@
 (want "CG-23g and a member missing: the gate answers that the record cannot be read"
       (quietly (car i8) g-after)
       (list (list 'error 'unknown (list 'retirement-unreadable (car (cadr i8)))) #t))
+
+;; ---- CG-24: the same with a string that is no writer's name ---------------------------------
+;; one no file system takes as a name; one that names no writer; and the path of the
+;; true successor's directory, which opens that writer's record under another name
+(define (overlong! st b c) (rename-successor! st b (lambda (w) (make-string 65536 #\a))))
+(define (misnamed! st b c) (rename-successor! st b (lambda (w) "zz")))
+(define i9 (spoiled! (lambda (st b) (put-member! st g-after g-plan 1 b)) overlong!))
+(define i10 (spoiled! (lambda (st b) (put-resolution! st g-after 1 'executed (list (car g-plan) 0 9))) overlong!))
+(want "CG-24 BUILT HERE: the member's writer's record names a string of 65536 characters as its successor: a whole plan is a replay and a determination answers"
+      (list (quietly (car i9) g-after) (quietly (car i10) g-after))
+      (list (list (list 'ok '(replay #t) (list 'event (cadddr i9))) #t)
+            (list (list 'error 'resolved-executed '(sub 1) (list 'event (cadddr i10))) #t)))
+(define i11 (spoiled! (lambda (st b) #f) overlong!))
+(define i12 (spoiled! (lambda (st b) #f) misnamed!))
+(want "CG-24g and a member missing, for that string and for one that could be a file's name: the gate answers that the record cannot be read"
+      (list (quietly (car i11) g-after) (quietly (car i12) g-after))
+      (map (lambda (i) (list (list 'error 'unknown (list 'retirement-unreadable (car (cadr i)))) #t)) (list i11 i12)))
+;; the member's writer B retired here to X, and X to the live writer with a stretch
+;; -> (<store> <B> <X> <the adopts' reasons>); F #f leaves B's record as the adopt wrote it
+(define (stretch-past! f)
+  (let* ((m (with-member!)) (st (car m)) (b (car (cadr m))) (to-x (adopt-damaged! st)))
+    (checked "insert" (ask st 'insert "--title" "x" "--text" "x"))
+    (let ((to-z (adopt-ahead! st 3)))
+      (when f (rename-successor! st b f))
+      (list st b (cadr to-x) (list (car to-x) (car to-z))))))
+(define i13 (stretch-past! #f))
+(define i14 (stretch-past! (lambda (w) (string-append "../writers/" w))))
+(want "CG-24s BUILT HERE: a stretch on the successor of the last record's writer, named there as adopt names it and as a path to it: the stretch is answered, then the record; nothing written"
+      (map (lambda (i) (list (cadddr i) (stretches-of (car i) (caddr i)) (quietly (car i) g-after))) (list i13 i14))
+      (let ((built (lambda (i answer) (list '(damage registry-ahead) (list (list (caddr i) 1 4)) (list (list 'error 'unknown answer) #t)))))
+        (list (built i13 (list 'range-overlaps (list (caddr i13) 1 4)))
+              (built i14 (list 'retirement-unreadable (cadr i14))))))
 
 ;; ---- CG-15: a caller that hands no on-plan ---------------------------------------------
 ;; an import killed after its plan -> (<store> <writer> <passes> <the import's words>)

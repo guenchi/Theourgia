@@ -68,7 +68,7 @@
                 store-id-of adopt! registry-inside-store?
                 instance-install! owner-install! writer-directory store-writers
                 store-register!
-                uncertain-load uncertain-cache-failure run-barrier! retired-successor retired-of
+                uncertain-load uncertain-cache-failure run-barrier! retired-successor retired-of writer-id?
                 uncertain-load/provided uncertain-cache-failure/provided session-discovery-provider
                 provided-discovery
                 session-commit! session-pending-count-set! note-written-for!
@@ -3501,9 +3501,12 @@
          (let ((next (retired-successor store w)))
            (cond
              ((not next) (list (reverse out) #f))
-             ;; a record that names as its successor something no writer
-             ;; can be called is one this walk cannot use
-             ((not (string? next))
+             ;; A SUCCESSOR IS A WRITER'S NAME, by the rule writers/ is
+             ;; listed by. The next step opens a path made of it: any
+             ;; other string may fail there, or open a writer's record
+             ;; under a name that no list of writers holds, and lead past
+             ;; that writer. A record that names one cannot be used here
+             ((not (writer-id? next))
               (list (reverse out) (list 'retirement-unreadable w)))
              ((member next seen)
               (list (reverse out) (list 'retirement-cycle next)))
