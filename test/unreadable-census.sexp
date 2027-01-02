@@ -1354,6 +1354,11 @@
    unrelated a
    "membership"
    (ex (#t (quote invalid))))
+  ("request.sc" (request-decision given/caught) 1 guard
+   (#t)
+   conservative a
+   "the decision asked with some of the resolutions the store cannot count: a raise becomes an answer unlike every other, so the request is answered unknown with those resolutions named, the safe branch; the decision reads evidence already in memory and opens no file, so no failed read becomes a value; what the countable records alone raise is outside this guard"
+   (e (#t #f)))
   ("rpc.sc" (guarded) 1 guard
    ((and (list? e) (pair? e) (eq? (car e) (quote error))) (unreadable-entry? e) (fs-error? e) (log-error? e) #t)
    refuse c
