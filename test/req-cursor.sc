@@ -124,16 +124,15 @@
       (list (insert! copy "N2" (cursor (by-path W) W-end)) (equal? (ends copy) copy-ends))
       (list malformed #t))
 (define block (string-append W ".1"))
-(define drafted (rpc-dispatch copy (list 'write block "a draft") "test"))
+(define drafted (rpc-dispatch copy (list 'write block "a draft" "--writer" "me") "test"))
 (define draft-version (let ((v (clause 'version drafted))) (and v (car v))))
 (define (commit! at req)
-  (rpc-dispatch copy (list 'commit block "--working-version" draft-version "--req" req "--cursor" at) "test"))
+  (rpc-dispatch copy (list 'commit block "--writer" "me" "--working-version" draft-version "--req" req "--cursor" at) "test"))
 (define drafted-ends (ends copy))
 (want "RC-4 a commit with the path to the writer's directory: malformed-cursor, nothing written, the draft still held"
       (list (string? draft-version) (commit! (cursor (by-path W) W-end) "N3") (equal? (ends copy) drafted-ends)
-            (let ((d (rpc-dispatch copy '(drafts) "test"))) (pair? (clause 'items d)))
-            (let ((items (clause 'items (rpc-dispatch copy '(drafts) "test")))) (length (or items '()))))
-      (list #t malformed #t #t 1))
+            (length (or (clause 'items (rpc-dispatch copy '(drafts "--writer" "me") "test")) '())))
+      (list #t malformed #t 1))
 
 ;; A CLOSED STRETCH: the registry stands 3 above the writer's log, as after a log
 ;; cut back, and the adopt that finds it retires the writer with the stretch.
@@ -192,10 +191,10 @@
 ;; ---- the routes ------------------------------------------------------------------
 (include "signal-send.ss")
 (include "serve-for.ss")
-(define sock-root
+(define sock-base
   (let ((v (getenv "THEOURGIA_TEST_SOCK")))
-    (string-append (if (and (string? v) (> (string-length v) 0)) v root)
-                   "/rcur-" (number->string (get-process-id)))))
+    (if (and (string? v) (> (string-length v) 0)) v "/tmp")))
+(define sock-root (string-append sock-base "/rcur-" (number->string (get-process-id))))
 (system (string-append "mkdir -p '" sock-root "/run'"))
 (putenv "THEOURGIA_RUN" (string-append sock-root "/run"))
 (define (stop-daemon! st)
