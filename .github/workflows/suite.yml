@@ -278,11 +278,16 @@ jobs:
           # command, and those lines are carried, for the pid alone names nothing
           # once the run is over. Such a line is taken only directly under that
           # one or under another so taken: the line numbers say it, and a line of
-          # the same shape anywhere else is a fixture's. With three or more long
-          # commands the cut can take the line with the pids, and the last two
-          # commands stay, each with its own pid. The log is read by grep and not
-          # by awk, so that one with a NUL answers as in the other readings.
-          found=$(LC_ALL=C grep -nE '^([A-Z][A-Z]|  [0-9]+ )' suite.log | LC_ALL=C awk '
+          # the same shape anywhere else is a fixture's. The shape is looked for
+          # only in a log that holds a LEAKED-PROCESSES line: in one with a NUL
+          # and no finding, grep would answer for it as for a finding. With three
+          # or more long commands the cut can take the line with the pids; the
+          # last two commands stay, each with its own pid, where no long finding
+          # follows them. The log is read by grep and not by awk, so that one
+          # with a NUL answers as in the other readings.
+          shape='^[A-Z][A-Z]'
+          if LC_ALL=C grep -q '^LEAKED-PROCESSES: ' suite.log; then shape='^([A-Z][A-Z]|  [0-9]+ )'; fi
+          found=$(LC_ALL=C grep -nE "$shape" suite.log | LC_ALL=C awk '
             BEGIN { last = -1 }
             !/^[0-9]+:/ { print; next }
             { n = $0; sub(/:.*/, "", n); t = substr($0, length(n) + 2); n = n + 0 }
