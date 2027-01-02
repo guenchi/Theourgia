@@ -210,16 +210,139 @@
                       evidence)))
       (if plan (length (list-ref (ev-payload plan) 4)) fallback)))
 
+  ;; WHAT A RESOLUTION IS TO THE REQUEST BEING DECIDED is asked first, of
+  ;; its actor and its target. One whose actor is this request is a RECORD OF
+  ;; IT, like any other, whatever it targets: the request being decided is the
+  ;; one that wrote it, and a record does not determine the request that wrote
+  ;; it. One another request wrote about this one is a DETERMINATION. Anything
+  ;; else is neither, and is left out. A record that is no resolution is the
+  ;; request's, and its actor's identity is not asked.
+  ;;
+  ;; A DETERMINATION THE STORE CANNOT COUNT MAY HOLD AN ANSWER AT unknown AND
+  ;; DO NOTHING ELSE. It is a stray: in incoming/, damaged/, an unlisted
+  ;; segment or above a fork, kept by the index alone, or past the delivered
+  ;; cut. Which of the strays will turn out to count is not known, so the
+  ;; decision is asked once for every subset of them:
+  ;;   every answer equal: that answer;
+  ;;   every answer an unknown: the one the countable records give, with the
+  ;;     strays named beside it;
+  ;;   otherwise (unknown (resolution-not-counted (<placement> <event>) ...)).
+  ;; So no answer but unknown is given that counting some of them would have
+  ;; changed, and nothing here reads what a stray says. THE TWO ENDS ARE NOT
+  ;; ENOUGH: with none of two strays and with both the answer can be execute
+  ;; while with the first alone it is not.
+  ;;
+  ;; MORE THAN stray-bound STRAYS ARE NOT ENUMERATED, and the answer is then
+  ;; unknown. Only strays some subset could count are held against the bound.
+  ;;
+  ;; A RAISE for a subset that holds a stray is an answer unlike every other;
+  ;; one for the countable records alone is raised, as it always was.
+  (define stray-bound 6)
+
   (define (request-decision identity fingerprint who after evidence intervals given-size successors)
-    (let* ((plan-size (declared-size evidence given-size))
-           (resolved (resolution-state evidence plan-size (quote all)))
-           ;; A RESOLUTION IS A RECORD ABOUT THIS IDENTITY, NOT A RECORD
+    (let* ((records (filter (lambda (e) (or (not (resolution? (ev-payload e))) (wrote? identity e))) evidence))
+           (about (joined-copies (resolution-evidence (filter (lambda (e) (about? identity e)) evidence))))
+           (strays (countable-strays (remp ev-delivered? about) records (declared-size records given-size))))
+      (define (given subset)
+        (decision-given fingerprint who after records
+                        (filter (lambda (e) (or (ev-delivered? e) (memq e subset))) about)
+                        intervals given-size successors))
+      (define (given/caught subset) (guard (e (#t #f)) (given subset)))
+      (define (unknown? answer) (and (pair? answer) (eq? (car answer) 'unknown)))
+      (let ((countable (given '())))
+        (define (not-counted) (cons 'resolution-not-counted (stray-pairs strays)))
+        (define (held)
+          (if (unknown? countable) (append countable (list (not-counted))) (list 'unknown (not-counted))))
+        (if (> (length strays) stray-bound)
+            (held)
+            (let loop ((subsets (cdr (subsets-of strays))) (equal #t))
+              (if (null? subsets)
+                  (if equal countable (held))
+                  (let ((answer (given/caught (car subsets))))
+                    (cond
+                      ((equal? answer countable) (loop (cdr subsets) equal))
+                      ((and (unknown? answer) (unknown? countable)) (loop (cdr subsets) #f))
+                      (else (list 'unknown (not-counted)))))))))))
+
+  (define (wrote? identity e) (equal? (actor-identity (ev-actor e)) identity))
+
+  (define (about? identity e)
+    (and (resolution? (ev-payload e))
+         (not (wrote? identity e))
+         (equal? (resolution-target (ev-payload e)) identity)))
+
+  ;; A COPY IS NOT A SECOND RECORD: resolutions equal in event, actor, deps
+  ;; and payload are one record seen in several places (damaged/ keeps what a
+  ;; segment rewrite replaced, incoming/ what overlaps local history). One of
+  ;; them stands for all: a delivered one if there is one, else the one whose
+  ;; placement's name is first. The same event with anything else different is
+  ;; no copy, and both are kept.
+  (define (joined-copies es)
+    (let loop ((es es) (out '()))
+      (if (null? es)
+          (reverse out)
+          (let-values (((copies others) (partition (lambda (e) (copy? e (car es))) (cdr es))))
+            (loop others (cons (fold-left better-copy (car es) copies) out))))))
+
+  (define (copy? a b)
+    (and (equal? (ev-event a) (ev-event b)) (equal? (ev-actor a) (ev-actor b))
+         (equal? (ev-deps a) (ev-deps b)) (equal? (ev-payload a) (ev-payload b))))
+
+  (define (better-copy a b)
+    (cond ((ev-delivered? a) a)
+          ((ev-delivered? b) b)
+          ((string<? (stray-place b) (stray-place a)) b)
+          (else a)))
+
+  ;; THE STRAYS SOME SUBSET COULD COUNT. Left out are those no subset reads:
+  ;; one invalid by its own shape (an `all` about a plan, a `not-executed`
+  ;; over an open interval; not a fenced one, which depends on what else is
+  ;; counted), and one for a sub-operation the decision does not ask about.
+  ;; It asks about the whole request and about each missing sub-operation, and
+  ;; the request's own records say which those are.
+  (define (countable-strays strays records plan-size)
+    (define present (if (and plan-size (pair? strays)) (present-indices records) '()))
+    (define (asked? sub)
+      (or (eq? sub 'all)
+          (and plan-size (< sub plan-size) (not (memv sub present)))))
+    (filter (lambda (e)
+              (let ((r (ev-payload e)))
+                (and (not (scope-problem r plan-size)) (not (open-interval-problem r)) (asked? (resolution-sub r)))))
+            strays))
+
+  ;; the subsets of XS, the empty one first
+  (define (subsets-of xs)
+    (if (null? xs) '(())
+        (let ((rest (subsets-of (cdr xs))))
+          (append rest (map (lambda (s) (cons (car xs) s)) rest)))))
+
+  ;; The placement a stray is named by: a record in valid history is a stray
+  ;; for not being delivered, and that is what is said of it.
+  (define (stray-placement e)
+    (if (eq? (ev-placement e) 'valid-history) 'undelivered (ev-placement e)))
+  (define (stray-place e) (symbol->string (stray-placement e)))
+
+  ;; BY EVENT, the writer's text and then the sequence, then by the
+  ;; placement's name, so the answer does not depend on the order of a scan.
+  (define (stray-pairs strays)
+    (define (before? a b)
+      (let ((x (ev-event a)) (y (ev-event b)))
+        (cond ((not (string=? (car x) (car y))) (string<? (car x) (car y)))
+              ((not (= (cdr x) (cdr y))) (< (cdr x) (cdr y)))
+              (else (string<? (stray-place a) (stray-place b))))))
+    (map (lambda (e) (list (stray-placement e) (ev-event e))) (list-sort before? strays)))
+
+  ;; THE DECISION WITH THE DETERMINATIONS GIVEN: RECORDS are the request's
+  ;; own, DETERMINATIONS the resolutions about it that are counted.
+  (define (decision-given fingerprint who after records determinations intervals given-size successors)
+    (let* ((plan-size (declared-size records given-size))
+           ;; A DETERMINATION IS A RECORD ABOUT THIS IDENTITY, NOT A RECORD
            ;; OF IT. Its actor is the operator who wrote it, with their
            ;; own cursor and their own request -- so leaving it among the
-           ;; evidence would make rule 3 compare the operator's actor
+           ;; records would make rule 3 compare the operator's actor
            ;; against this request's and answer `req-mismatch` for every
            ;; identity anyone has ever resolved.
-           (records (filter (lambda (e) (not (resolution? (ev-payload e)))) evidence))
+           (resolved (resolution-state determinations plan-size (quote all)))
            (all (historical-set records)))
       (cond
         ;; 0. WHAT AN OPERATOR HAS DETERMINED, ABOVE EVERYTHING. A
@@ -265,7 +388,7 @@
              ;; or after the plan itself when none is present.
              ;; A settled answer is returned as it stands; everything
              ;; else this rule finds is an uncertainty.
-             ((missing-sub-problem evidence records present plan-size intervals successors)
+             ((missing-sub-problem determinations records present plan-size intervals successors)
               => (lambda (why)
                    (if (eq? (car why) (quote settled))
                        (cdr why)
@@ -427,7 +550,7 @@
   ;; has nothing to measure from -- and answering `complete` on the
   ;; strength of having nothing to measure is the failure this whole rule
   ;; exists to prevent.
-  (define (missing-sub-problem evidence records present plan-size intervals successors)
+  (define (missing-sub-problem determinations records present plan-size intervals successors)
     (let ((cursor (or (last-present-event records present)
                       (plan-record-event records))))
       (if (not cursor)
@@ -437,7 +560,7 @@
               ((= i plan-size) #f)
               ((memv i present) (loop (+ i 1)))
               (else
-               (let ((r (resolution-state evidence plan-size i)))
+               (let ((r (resolution-state determinations plan-size i)))
                  (cond
                    ;; AN OPERATOR WHO CONFIRMED THAT THIS SUB-OPERATION
                    ;; RAN HAS SAID THE ONE THING COMPLETION CANNOT ACT
@@ -547,6 +670,11 @@
     (and (eq? (resolution-sub r) (quote all)) plan-size (> plan-size 0)
          (quote resolve-scope)))
 
+  (define (open-interval-problem r)
+    (and (eq? (resolution-verdict r) (quote not-executed))
+         (not (interval-closed? (resolution-interval r)))
+         (quote resolve-open-interval)))
+
   ;; THE FENCE STOPS A RETRACTION, NOT AN OLDER DETERMINATION. A
   ;; confirmed execution cannot be un-confirmed, so a `not-executed` that
   ;; NAMES a confirmation in its `supersedes` -- which is the only way
@@ -580,7 +708,7 @@
     (cond
       ((scope-problem r plan-size) => (lambda (why) why))
       ((eq? (resolution-verdict r) (quote executed)) #f)
-      ((not (interval-closed? (resolution-interval r))) (quote resolve-open-interval))
+      ((open-interval-problem r) => (lambda (why) why))
       ((fenced? r rs plan-size) (quote resolve-fenced))
       (else #f)))
 
@@ -795,7 +923,10 @@
     (unless (and (integer? n) (exact? n) (>= n 0))
       (assertion-violation 'batch-state "the request's item count is required" n))
     (let* ((receipt (receipt-of evidence))
-           (items (filter (lambda (e) (not (receipt-record? e))) evidence)))
+           (items (filter (lambda (e) (not (receipt-record? e))) evidence))
+           (receipt-ev (find receipt-record? evidence))
+           ;; the identity the batch was sent under, as its receipt's actor says it
+           (batch (and receipt-ev (actor-identity (ev-actor receipt-ev)))))
       (cond
         ;; 1. UNREADABLE, BROKEN, CONTESTED OR WAITING, receipt included.
         ((receipt-duplicate evidence) => (lambda (why) (list (quote unknown) why)))
@@ -863,12 +994,11 @@
         ;; internal shape: `single` when it is one record, an index into
         ;; its own plan when it is several. The two answer different
         ;; questions and must not be read for each other.
-        ((no-item-index items)
+        ((no-item-index items batch)
          => (lambda (e) (list (quote unknown) (list (quote item-index-missing) e))))
-        ((let* ((receipt-ev (find receipt-record? evidence))
-                (who (and receipt-ev (car (ev-actor receipt-ev)))))
+        ((let ((who (and receipt-ev (car (ev-actor receipt-ev)))))
            (find (lambda (e)
-                   (let ((a (ev-actor e)) (i (identity-index e)))
+                   (let ((a (ev-actor e)) (i (item-index e batch)))
                      (or (not (equal? (actor-fingerprint a) fingerprint))
                          (not (equal? (car a) who))
                          (not (equal? (actor-after a) (receipt-item-after receipt i)))))) items))
@@ -878,23 +1008,30 @@
         ;; one or not at all, so a record under the item's identity anywhere
         ;; else did not come from the batch's loop. It is not counted as the
         ;; item, and the batch has no answer while it is there.
-        ((misplaced-single items receipt)
+        ((misplaced-single items receipt batch)
          => (lambda (e) (list 'unknown (list 'item-misplaced e))))
-        (else (batch-progress receipt n items intervals validated successors
+        (else (batch-progress receipt n items batch intervals validated successors
                               (receipt-event evidence))))))
 
-  (define (identity-index e)
+  ;; THE INDEX OF THE ITEM OF BATCH A RECORD IS, or #f: its actor's
+  ;; identity is the batch's writer with `(batch <the batch's request id> k)`.
+  ;; THE NAME AND THE WRITER ARE COMPARED, not only the shape. The evidence
+  ;; for an item holds any resolution about it, whoever wrote it, and one that
+  ;; an item of another batch wrote has an index of its own, in that batch:
+  ;; read here it would pass for this batch's item.
+  (define (item-index e batch)
     (let ((id (actor-identity (ev-actor e))))
-      (and (pair? id)
+      (and (pair? id) (pair? batch) (equal? (car id) (car batch))
            (let ((req (cdr id)))
              (and (list? req) (= 3 (length req)) (eq? (car req) (quote batch))
+                  (equal? (cadr req) (cdr batch))
                   (caddr req))))))
 
-  (define (no-item-index items)
+  (define (no-item-index items batch)
     (let loop ((es items))
       (cond
         ((null? es) #f)
-        ((not (identity-index (car es))) (ev-event (car es)))
+        ((not (item-index (car es) batch)) (ev-event (car es)))
         (else (loop (cdr es))))))
 
   ;; The event of the first `single` record that is not at its entry's
@@ -902,11 +1039,11 @@
   ;; comparison of cursors, so every record here has an entry. A record of
   ;; an item that is several records (its plan, a member) is not asked: the
   ;; receipt declares one cursor per item, not one per record.
-  (define (misplaced-single items receipt)
+  (define (misplaced-single items receipt batch)
     (let ((e (find (lambda (e)
                      (and (eq? (actor-sub (ev-actor e)) 'single)
                           (not (equal? (ev-event e)
-                                       (position-after (receipt-item-after receipt (identity-index e)))))))
+                                       (position-after (receipt-item-after receipt (item-index e batch)))))))
                    items)))
       (and e (ev-event e))))
 
@@ -946,31 +1083,35 @@
   ;; SO IT DELEGATES, and a batch is committed only when every item is.
   ;; The item's plan size comes from its own plan record where it has
   ;; one; an item with no plan is a single request and answers for itself.
-  (define (item-completion-event items index)
-    (let* ((es (filter (lambda (e) (eqv? (identity-index e) index)) items))
+  ;;
+  ;; IT ASKS ABOUT THE ITEM'S OWN IDENTITY, which every record with this
+  ;; index then has: the decision reads it to tell a resolution the item
+  ;; wrote from one about it.
+  (define (item-completion-event items batch index)
+    (let* ((es (filter (lambda (e) (eqv? (item-index e batch) index)) items))
            (plans (filter (lambda (e) (and (eq? (actor-sub (ev-actor e)) 'plan)
                                            (plan? (ev-payload e))))
                           es)))
       (and (pair? es) (<= (length plans) 1)
            (let* ((a (ev-actor (car es)))
                   (size (and (pair? plans) (length (list-ref (ev-payload (car plans)) 4))))
-                  (v (request-decision (actor-identity a) (actor-fingerprint a)
+                  (v (request-decision (cons (car batch) (list 'batch (cdr batch) index)) (actor-fingerprint a)
                                        (car a) (actor-after a) es '() size '())))
              (and (eq? (car v) 'replay) (cadr v))))))
 
-  (define (item-present-indices items)
+  (define (item-present-indices items batch)
     (list-sort <
-      (filter (lambda (i) (item-completion-event items i))
+      (filter (lambda (i) (item-completion-event items batch i))
         (fold-left (lambda (out e)
-                     (let ((i (identity-index e)))
+                     (let ((i (item-index e batch)))
                        (if (and i (not (memv i out))) (cons i out) out)))
                    '() items))))
 
-  (define (item-naming-missing items present n)
+  (define (item-naming-missing items batch present n)
     (let loop ((es items))
       (cond
         ((null? es) #f)
-        ((let ((i (identity-index (car es))))
+        ((let ((i (item-index (car es) batch)))
            (and i (< i n) (not (memv i present)) i))
          => (lambda (i) i))
         (else (loop (cdr es))))))
@@ -1040,8 +1181,8 @@
   ;; invisible to every test that looks at records and visible only to
   ;; the one that looks at intervals. A client reading `planned` starts
   ;; at index 0.
-  (define (batch-progress receipt n items intervals validated successors receipt-id)
-    (let ((present (item-present-indices items)))
+  (define (batch-progress receipt n items batch intervals validated successors receipt-id)
+    (let ((present (item-present-indices items batch)))
       (cond
         ;; A SET THAT IS NOT A PREFIX IS NOT "SOMETHING IS MISSING". The
         ;; items are written in index order, so {0,2} is a set no correct
@@ -1056,7 +1197,7 @@
         ;; point the promise has to reach.
         ((= (length present) n)
          (list (quote committed) present
-               (if (= n 0) receipt-id (item-completion-event items (- n 1)))))
+               (if (= n 0) receipt-id (item-completion-event items batch (- n 1)))))
         ;; PARTIAL IS THE STRONGEST CLAIM HERE and it asks for four
         ;; things, not one. The present indices are a prefix. Nothing
         ;; anywhere in the history may name a missing index, including
@@ -1065,7 +1206,7 @@
         ;; wrote that index down. Each missing index must be clear of every
         ;; uncertain stretch AT THE CURSOR THE RECEIPT RECORDED FOR IT. And
         ;; the first missing item's position must be taken, below.
-        ((item-naming-missing items present n)
+        ((item-naming-missing items batch present n)
          => (lambda (i) (list (quote unknown) (list (quote evidence-names-missing) i))))
         ((missing-index-overlap receipt present n intervals successors)
          => (lambda (clash) (list (quote unknown) (list (quote range-overlaps) clash))))
