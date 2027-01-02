@@ -273,7 +273,21 @@ jobs:
           # case would not be; the refusal is an error either way. What the runner
           # echoes of a fixture's output is indented, and is not taken. Each is
           # cut to 300 characters, and past 1200 together their middle is cut.
-          found=$(LC_ALL=C grep -E '^[A-Z][A-Z]' suite.log | grep -v -E '^(RED |REFUSING|NOTE)' | cut -c1-300 | awk '{ printf "%s%s", (NR > 1 ? "; " : ""), $0 }')
+          # BUT FOR THE COMMANDS OF LEAKED PROCESSES: under its LEAKED-PROCESSES
+          # line the runner prints each process, two spaces, its pid and its
+          # command, and those lines are carried, for the pid alone names nothing
+          # once the run is over. Such a line is taken only directly under that
+          # one or under another so taken: the line numbers say it, and a line of
+          # the same shape anywhere else is a fixture's. With three or more long
+          # commands the cut can take the line with the pids, and the last two
+          # commands stay, each with its own pid. The log is read by grep and not
+          # by awk, so that one with a NUL answers as in the other readings.
+          found=$(LC_ALL=C grep -nE '^([A-Z][A-Z]|  [0-9]+ )' suite.log | LC_ALL=C awk '
+            BEGIN { last = -1 }
+            !/^[0-9]+:/ { print; next }
+            { n = $0; sub(/:.*/, "", n); t = substr($0, length(n) + 2); n = n + 0 }
+            t ~ /^  / { if (n == last + 1) { print t; last = n }; next }
+            { print t; last = (t ~ /^LEAKED-PROCESSES: /) ? n : -1 }' | grep -v -E '^(RED |REFUSING|NOTE)' | cut -c1-300 | awk '{ printf "%s%s", (NR > 1 ? "; " : ""), $0 }')
           [ -z "$found" ] || found="; the runner's findings: $(keep_ends "$found")"
           while IFS= read -r line; do
             printf 'UNEXPECTED runner: %s\n' "$line" >> verdict.txt; unexpected=$((unexpected+1))
