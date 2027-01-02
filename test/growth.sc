@@ -32,7 +32,9 @@
 ;;         A DIFFERENCE TOO SMALL IS UNREADABLE: where the smaller store's
 ;;         least less the empty store's is under 100 ms the row is red by that
 ;;         name, and the line before it says both leasts, R and the 100. No
-;;         difference is floored.
+;;         difference is floored, and nothing is rounded before the verdict:
+;;         the ratio is the exact quotient of what the clock read and the
+;;         bound is 13/5; only the printed figures are rounded.
 ;;         WHAT THE ROW SAYS RESTS ON AN ASSUMPTION ABOUT THE MACHINE: each
 ;;         arm has a cost, the least the judged clock can read for its R
 ;;         questions, which does not move between its readings, and every
@@ -50,11 +52,11 @@
 ;;           0.6 of the net. At a net of 200 ms that is 120 ms: the large arm
 ;;           alone 120, or the empty arm alone 75.
 ;;         GR-1f and GR-1g stand on the two edges. Between 2 and 4 the same
-;;         formulas leave less room, and none at 2.6. What an arm carries
-;;         above its cost cannot be read, so a green is a reading and not a
-;;         proof; "every reading" is three where the first set read green.
-;;         Two sets each over the bound can be green together when a different
-;;         arm was slow in each (GR-1e (e)). The second set has
+;;         formulas leave less room, and no room at all at 2.6. What an arm
+;;         carries above its cost cannot be read, so a green is a reading and
+;;         not a proof; "every reading" is three where the first set read
+;;         green. Two sets each over the bound can be green together when a
+;;         different arm was slow in each (GR-1e (e)). The second set has
 ;;         a line of its own. Export-code's is the long one: its three rounds
 ;;         took 161 s of wall time and 14 s of CPU (2026-12-31, plain) where
 ;;         each other verb's took 2 to 4 s.
@@ -108,19 +110,24 @@
 ;;         takes nine; (d) one whose second set alone would be green is red,
 ;;         for the verdict is of all six; (e) two sets each over the bound, a
 ;;         different arm slow in each, are green together. And the unreadable
-;;         verdict: (f) an empty arm over the small one in all six; (g) a net
-;;         of 1 over an empty arm of 200; (h) a net of 50, unreadable and not
-;;         red; (i) a net of 99 is unreadable and one of 100 is judged; (j) a
-;;         first set unreadable and the six readable, green after eighteen;
-;;         (k) the lines an unreadable row is said by; and a large arm under
-;;         the empty one, a ratio under 0 and not a floored one.
+;;         verdict: (f) an empty arm over the small one in all six; (g) a
+;;         difference of a tenth of a millisecond over an empty arm of 200.9;
+;;         (h) a difference of 50, unreadable and not red; (i) a difference of
+;;         99 is unreadable and one of 100 is judged; (j) a first set
+;;         unreadable and the six readable, green after eighteen; (k) the lines
+;;         an unreadable row is said by; and a large arm under the empty one, a
+;;         ratio under 0 and not a floored one. An inexact reading is taken as
+;;         the number it is, and every clock a row is judged by gives exact
+;;         milliseconds.
 ;;   GR-1f the edge of the first statement above, a true ratio of 4 and a net
 ;;         of 200, 7/13 of it 107 and 9/13: the small arm 107 above its cost in
 ;;         every reading is red, 108 is green. The second is the case the
-;;         statement excludes.
+;;         statement excludes. And exactly 7/13 above, on a net of its own, is
+;;         red.
 ;;   GR-1g the edge of the second, a true ratio of 2 and a net of 200: the
 ;;         large arm 119 above in every reading is green and 120 red; the
-;;         empty arm 74 above is green and 75 red.
+;;         empty arm 74 above is green and 75 red. And the large arm less than
+;;         a rounding under 120 above is green.
 ;;   GR-1h the calibration, on the stand-in clock: it reads the net, by the
 ;;         judged share, both arms anew at each R, and stops at 200 or at 64.
 ;;   GR-2  where the work is counted: the path questions an export asks, each
@@ -322,7 +329,8 @@
         '(#t #t)))
 (clock! "GR-0b the 4 apart")
 ;; THE CLOCKS GR-1 READS. A clock is a thunk -> a list of milliseconds
-;; since the process started: its first is the share the row judges, the
+;; since the process started, EACH EXACT (whole for (cpu-time), thousandths
+;; for rusage's microseconds): its first is the share the row judges, the
 ;; rest are printed beside it and judge nothing. Chez's (cpu-time) is the
 ;; process's user plus system time (sb1221's reading: the two summed within
 ;; 2 ms), one share.
@@ -356,8 +364,8 @@
                  (unless (= 0 (getrusage 0 b))
                    (assertion-violation 'growth "getrusage failed"))
                  (let ((tv (lambda (at)
-                             (+ (* 1000. (bytevector-s64-native-ref b at))
-                                (/ (bytevector-s32-native-ref b (+ at 8)) 1000.)))))
+                             (+ (* 1000 (bytevector-s64-native-ref b at))
+                                (/ (bytevector-s32-native-ref b (+ at 8)) 1000)))))
                    (list (tv (cadr layout)) (tv (caddr layout)))))))))))
 ;; -> (kind clock note) for verb NAME on MACHINE: export-code by user CPU
 ;; where the layout is known, else (cpu-time) with a NOTE saying so, judged
@@ -369,8 +377,8 @@
                     (format "NOTE GR-1 export-code: struct rusage's layout is not read for ~a, so the row judges (cpu-time), user plus system, as before" machine)))))
 ;; -> the share a reading is judged by: its first
 (define (judged-ms reading) (car reading))
-;; -> milliseconds as printed: a user-CPU reading is inexact, shown to a tenth
-(define (shown-ms x) (if (exact? x) x (/ (round (* x 10.)) 10.)))
+;; -> milliseconds as printed: whole ones as they are, others to a tenth
+(define (shown-ms x) (if (and (exact? x) (integer? x)) x (/ (round (* x 10.)) 10.)))
 ;; -> the reading of R runs of THUNK by CLOCK, after a collection: each
 ;; share's milliseconds
 (define (cpu-of r thunk clock)
@@ -419,14 +427,16 @@
 ;; off both; `unreadable` where the smaller's, so taken, is under LEAST-WANTED
 ;; milliseconds (half of what the calibration asks). NO DIFFERENCE IS FLOORED:
 ;; a floor gives a verb whose arms cannot be told apart a ratio, and so a
-;; verdict. A large arm under the empty one is a ratio under 0
+;; verdict. A large arm under the empty one is a ratio under 0. THE QUOTIENT IS
+;; EXACT, each reading taken as the number it is before anything is taken off:
+;; a rounded one can stand on the other side of the bound
 (define least-wanted 100)
 (define (gr1-ratio least)
-  (let* ((r (map judged-ms least))
+  (let* ((r (map (lambda (x) (exact (judged-ms x))) least))
          (small-ms (- (cadr r) (car r)))
          (large-ms (- (caddr r) (car r))))
-    (if (< small-ms least-wanted) 'unreadable (/ (inexact large-ms) small-ms))))
-(define (shown-ratio ratio) (if (symbol? ratio) (symbol->string ratio) (format "~,2f" ratio)))
+    (if (< small-ms least-wanted) 'unreadable (/ large-ms small-ms))))
+(define (shown-ratio ratio) (if (symbol? ratio) (symbol->string ratio) (format "~,2f" (inexact ratio))))
 ;; the verbs whose checks cost what the code they replaced cost: under the
 ;; switch their row reads not-judged, so the fixture runs the same rows either
 ;; way
@@ -442,7 +452,7 @@
 (define (gr1-verdict name c ratio)
   (cond ((not (judged? name)) 'not-judged)
         ((eq? ratio 'unreadable) 'unreadable)
-        (else (< ratio 2.6))))
+        (else (< ratio 13/5))))
 ;; THE SECOND SET, decided here alone, for the rows and for GR-1e's stand-ins.
 ;; TAKE is a thunk answering one set of readings, as `readings` does. -> (one
 ;; all verdict): the first set; every reading taken, the first set alone or
@@ -687,7 +697,14 @@
         "GR-1 unreadable (verb empty small R least-wanted): (check 160 210 4 100)"))
 (want "GR-1e a large arm under the empty one is a ratio under 0 and not a floored one"
       (gr1-ratio '((10 0) (210 0) (5 0)))
-      (/ -5. 200))
+      -1/40)
+(want "GR-1e an inexact reading is taken as the number it is: an empty arm of 2^-50 ms is taken off both arms with nothing rounded, and an exact ratio, an inexact one and an exact reading print as figures"
+      (let ((ratio (gr1-ratio (list (list (expt 2. -50) 0) '(200. 0) '(400. 0)))))
+        (list ratio (shown-ratio ratio) (shown-ratio 2.5) (shown-ms 2009/10)))
+      (list (/ (- 400 (expt 2 -50)) (- 200 (expt 2 -50))) "2.00" "2.50" 200.9))
+(want "GR-1e every clock a row is judged by gives exact milliseconds on this machine"
+      (map (lambda (name) (for-all exact? ((cadr (gr1-clock name (machine-type)))))) '(check export-code))
+      '(#t #t))
 
 ;; GR-1f AND GR-1g, THE EDGES OF THE HEADER'S TWO STATEMENTS. Each arm reads
 ;; its cost and the same amount above it every time
@@ -695,6 +712,12 @@
       (list (second-set-reading "GR-1f 107" (arms-of (nine 10) (nine (+ 210 107)) (nine 810)))
             (second-set-reading "GR-1f 108" (arms-of (nine 10) (nine (+ 210 108)) (nine 810))))
       '((#f 18 #t) (#t 9 #f)))
+;; costs 0, D and 4 D for D = 13/20 of 120 + 2^-45, the small arm 7/13 of D
+;; above: the ratio read is 13/5 itself, and its flonum quotient is under 2.6
+(want "GR-1f and the small arm exactly 7/13 of the net above its cost in every reading is red, where a rounded quotient reads under the bound"
+      (let* ((net (* 13/20 (+ 120 (expt 2 -45)))))
+        (second-set-reading "GR-1f 7/13" (arms-of (nine 0) (nine (+ net (* 7/13 net))) (nine (* 4 net)))))
+      '(#f 18 #t))
 (want "GR-1g a true ratio of 2 on a net of 200: the large arm 119 above its cost in every reading is green after nine, and 120 above, 0.6 of the net, is red"
       (list (second-set-reading "GR-1g large 119" (arms-of (nine 10) (nine 210) (nine (+ 410 119))))
             (second-set-reading "GR-1g large 120" (arms-of (nine 10) (nine 210) (nine (+ 410 120)))))
@@ -703,6 +726,9 @@
       (list (second-set-reading "GR-1g empty 74" (arms-of (nine (+ 10 74)) (nine 210) (nine 410)))
             (second-set-reading "GR-1g empty 75" (arms-of (nine (+ 10 75)) (nine 210) (nine 410))))
       '((#t 9 #f) (#f 18 #t)))
+(want "GR-1g and the large arm 2^-45 ms under 120 above its cost in every reading is green after nine, where a rounded quotient reads the bound"
+      (second-set-reading "GR-1g large under 120" (arms-of (nine 10) (nine 210) (nine (+ 410 (- 120 (expt 2 -45))))))
+      '(#t 9 #f))
 
 ;; GR-1h, THE CALIBRATION, through the procedure the rows use: -> (R last-line)
 ;; for RUN on the stand-in clock, what it printed printed again
