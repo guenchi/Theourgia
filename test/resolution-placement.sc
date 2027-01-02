@@ -316,6 +316,13 @@
 (want "RP-22 two stray copies of one executed, in either order: one stray"
       (both-ways (list (yes (at A 7) 'incoming) (yes (at A 7) 'damaged)))
       (twice (not-counted (list 'damaged (at A 7)))))
+;; and two strays of one event that are no copies of each other are two, named in
+;; the order of their placements' names
+(want "RP-22b two strays with a delivered executed's event, each with an interval of its own, in either order: unknown, both named"
+      (let* ((x (at A 7))
+             (other (lambda (high place) (ev x (op-actor x) '() (says id 'all 'executed (list W 10 high)) place))))
+        (both-ways (list (yes x 'valid-history) (other 21 'incoming) (other 22 'damaged))))
+      (twice (not-counted (list 'damaged (at A 7)) (list 'incoming (at A 7)))))
 (let ((x (at A 7)))
   (for-each
     (lambda (row)
