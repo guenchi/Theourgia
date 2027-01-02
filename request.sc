@@ -306,8 +306,16 @@
   ;; rule, above the one that asks; whether a decision gets that far is read
   ;; from the request's own records, the same in every subset; and the only
   ;; rule before them that reads a determination reads those for the whole
-  ;; request. Where COUNTABLE is an unknown such a stray is kept, though there
-  ;; may be no subset that reads it: the answer is an unknown either way.
+  ;; request.
+  ;;
+  ;; LIMIT: A STRAY NO SUBSET READS MAY STILL BE KEPT, wherever every subset
+  ;; stops before its index: at a reason in the request's own records, at the
+  ;; range test of a request with no record and a given size, or, among the
+  ;; missing sub-operations, at an earlier one that answers in every subset.
+  ;; Up to the bound that changes nothing, for every answer is equal. Above it
+  ;; the subsets are not asked, and the request is held where all of them
+  ;; agree: an unknown gains the strays' names, and a resolved-executed for the
+  ;; earlier sub-operation becomes an unknown.
   (define (countable-strays strays records plan-size countable)
     (define asks-of-subs? (and plan-size (not (memq (car countable) '(execute req-mismatch)))))
     (define present (if (and asks-of-subs? (pair? strays)) (present-indices records) '()))

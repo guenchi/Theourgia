@@ -385,6 +385,27 @@
       (request-decision id "fp-2" who after (append planned (seven 1 'not-executed stretch)) '() #f '())
       (list 'req-mismatch plan-at))
 
+;; ---- strays no subset reads, and kept: the limit as it is ----------------------------------
+;; Every subset stops before these strays' index, so none reads them. Six are
+;; asked about and change nothing; seven are more than are asked about, and the
+;; request is held though every subset would have given the one answer. These
+;; rows say what the limit is, not that it is wanted.
+(define (numbered n sub) (map (lambda (k) (det (at A (+ 7 k)) 'incoming sub 'not-executed stretch)) (iota n)))
+(define (first-executed-and n)
+  (append (list plan-record (det (at B 30) 'valid-history 0 'executed stretch)) (numbered n 1)))
+(want "RP-49 a plan with neither member, its first determined executed, and seven strays for its second: unknown, the seven named"
+      (decide (first-executed-and 7)) (apply not-counted (strays-at 7 'incoming)))
+(want "RP-49b CONTROL: the same over six: resolved-executed for the first sub-operation"
+      (decide (first-executed-and 6)) (list 'resolved-executed '(sub 0) (list 'event (at B 30))))
+(define (of-two-over-the-stretch strays) (request-decision id fp who after strays (list stretch) 2 '()))
+(want "RP-50 a request of two sub-operations with no record, over a stretch, and seven strays for the first: the stretch, the seven beside it"
+      (of-two-over-the-stretch (numbered 7 0))
+      (apply beside (list 'range-overlaps stretch) (strays-at 7 'incoming)))
+(want "RP-50b CONTROL: the same over six: the stretch alone"
+      (of-two-over-the-stretch (numbered 6 0)) (list 'unknown (list 'range-overlaps stretch)))
+(want "RP-50c CONTROL: a stray for all beside the six: the stretch alone"
+      (of-two-over-the-stretch (cons (no (at B 7) 'incoming) (numbered 6 0))) (list 'unknown (list 'range-overlaps stretch)))
+
 ;; ---- what a resolution is to the request decided ------------------------------------------
 ;; A RESOLUTION THE REQUEST ITSELF WROTE is its record, and no determination
 (define elsewhere (cons W "S"))
